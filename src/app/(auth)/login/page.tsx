@@ -5,20 +5,25 @@ import EnvelopeSeal from "@/components/EnvelopeSeal";
 
 const LOGO_SRC = "/logo.png"; // file in /public
 
+// Owned by Zee (CLAUDE.md: register/login/logout -> app/(auth)/, app/api/auth/).
+// This is Stage 0/1a UI only — no real auth wiring yet.
 export default function LoginPage() {
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     // Stage 1b: Argon2id + HKDF -> authKey, then POST to /api/auth/login.
   }
 
+  // Shared styling for both text inputs, pulled out so the two <input>
+  // elements below can't drift out of sync.
   const inputClass =
     "mb-6 w-full rounded-md border border-border bg-surface px-4 py-3 text-text " +
     "placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent";
 
   return (
     <div className="grid min-h-screen md:grid-cols-2">
-      {/* Left: brand panel */}
+      {/* Left: brand panel — matches design/1 Login@2x.png's split screen */}
       <div className="flex min-h-screen flex-col">
+        {/* Top 3/5: solid accent-purple with the logo + wordmark */}
         <div className="flex flex-[3] flex-col bg-accent px-10 sm:px-16">
           <Image
             src={LOGO_SRC}
@@ -35,6 +40,7 @@ export default function LoginPage() {
           </h1>
         </div>
 
+        {/* Bottom 2/5: envelope + wax seal illustration */}
         <div className="relative flex-[2] overflow-hidden">
           <EnvelopeSeal className="absolute inset-0 h-full w-full" />
         </div>
@@ -68,6 +74,8 @@ export default function LoginPage() {
             Sign in
           </button>
 
+          {/* Recovery key is future work per CLAUDE.md — button shown but
+              disabled, with a native-title "Coming soon" tooltip. */}
           <button
             type="button"
             disabled

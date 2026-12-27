@@ -13,6 +13,9 @@
   --color-blocked: #f0806a;
 }
 
+/* Re-declares the same tokens for Tailwind v4's theme system, so utility
+   classes like bg-bg / text-text / border-border become available and stay
+   in sync with the plain CSS variables above (one source of truth each). */
 @theme inline {
   --color-bg: var(--color-bg);
   --color-surface: var(--color-surface);
@@ -27,6 +30,8 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Base page styling — every route inherits this dark background/text pair
+   unless it overrides with a more specific Tailwind class. */
 body {
   background: var(--color-bg);
   color: var(--color-text);
