@@ -30,13 +30,14 @@ export default function EnvelopeSeal({ className }: EnvelopeSealProps) {
       role="img"
       aria-label="Envelope closed with a wax seal"
     >
-      {/* envelope body */}
+      {/* envelope body — base rectangle behind the fold/flap shapes */}
       <rect width="600" height="400" fill="#2B2B30" />
-      {/* bottom fold */}
+      {/* bottom fold: the inside of the envelope, visible below the seal */}
       <polygon points="0,400 300,220 600,400" fill="#26262A" />
-      {/* top flap */}
+      {/* top flap: the triangular flap folded down over the body */}
       <polygon points="0,0 600,0 300,220" fill="#3A3A40" />
-      {/* flap edges */}
+      {/* flap edges: thin strokes tracing where the flap meets the body,
+          lighter on top (catching light) and darker below (in shadow) */}
       <path
         d="M0 0 L300 220 L600 0"
         fill="none"
@@ -50,16 +51,18 @@ export default function EnvelopeSeal({ className }: EnvelopeSealProps) {
         strokeWidth="2"
       />
 
-      {/* wax seal */}
+      {/* wax seal, centered where the flap point meets the body */}
       <g transform="translate(300 222)">
+        {/* drop shadow: same wavy outline, offset down, behind the main seal */}
         <polygon
           points={SEAL_POINTS}
           fill="#6E0096"
           transform="translate(0 10)"
         />
+        {/* main seal outline (wavy, from SEAL_POINTS) and a flatter inner disc */}
         <polygon points={SEAL_POINTS} fill="#C000FF" />
         <circle r="50" fill="#9600C8" />
-        {/* keyhole */}
+        {/* keyhole glyph: circle (the hole) + trapezoid (the slot below it) */}
         <circle cx="0" cy="-12" r="15" fill="#FFFFFF" />
         <path d="M-9 -2 L9 -2 L13 36 L-13 36 Z" fill="#FFFFFF" />
       </g>

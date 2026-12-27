@@ -92,12 +92,18 @@ Agree on these before Stage 2 and don't change them without telling the other me
 
 ```ts
 // src/lib/crypto/wrap.ts  (owner: Zee)
-// Wraps a 256-bit AES-GCM file key for one recipient.
+// Wraps a 256-bit AES-GCM file key for one recipient. `fileKey` must have
+// been generated with `extractable: true` — wrapping needs to export its
+// raw bytes to encrypt them.
 wrapFileKey(fileKey: CryptoKey, recipientPublicKey: CryptoKey, context: { fileId, version, userId })
   → Promise<{ wrappedKey: Uint8Array, iv: Uint8Array, ephPub: Uint8Array }>
 
-// Unwraps a file key with the current user's private key. Throws on any failure.
-unwrapFileKey(wrapped: { wrappedKey, iv, ephPub }, myPrivateKey: CryptoKey, context: { fileId, version, userId })
+// Unwraps a file key with the current user's key pair. Throws on any failure.
+// NOTE: takes `myPublicKey` in addition to `myPrivateKey` — Web Crypto has no
+// way to recover a public key from a private X25519 CryptoKey, and the HKDF
+// salt (ephemeral public key + recipient public key) needs it to reconstruct
+// the same wrapping key the wrap side derived.
+unwrapFileKey(wrapped: { wrappedKey, iv, ephPub }, myPrivateKey: CryptoKey, myPublicKey: CryptoKey, context: { fileId, version, userId })
   → Promise<CryptoKey>   // AES-GCM, usages ['encrypt', 'decrypt']
 
 // src/lib/crypto/keystore.ts  (owner: Zee)
