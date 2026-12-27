@@ -66,3 +66,84 @@ required by TypeScript 5.9's generic `Uint8Array` against WebCrypto's
 Nothing here is wired into `app/(auth)/`, `app/api/auth/`, or MongoDB yet —
 that's the next part of Stage 1 (register/login/logout), still Zee's, not
 Partner's Stage 1b.
+
+## Stage 1 (Zee) — register, login, logout
+
+**What AI helped with:** Built the rest of Stage 1 on top of the Stage 1a
+crypto modules: register/login/logout pages and API routes, server-side
+sessions (cookie + MongoDB), a fake-salt mechanism to avoid leaking which
+emails are registered at login, rate limiting, and route protection. Before
+designing the protection piece, checked this project's bundled Next.js docs
+(per `AGENTS.md`'s warning about this version's breaking changes) and found
+that `middleware.ts` is deprecated in Next 16 and renamed to `proxy.ts`,
+and that Proxy now defaults to the Node.js runtime — which is why
+`src/proxy.ts` can call a real, MongoDB-backed session check directly instead
+of just a cookie-presence guess. Did not touch any file under Partner's
+ownership (`lib/crypto/symmetric.ts`/`aad.ts`/`signature.ts`,
+`app/api/files|chunks|revoke`, files UI, `tests/attacks/`).
+
+**Files touched:**
+- `src/lib/auth/db.ts`, `binary.ts`, `fakeSalt.ts`, `rateLimit.ts`,
+  `returnTo.ts`, `session.ts` (all new, server-only except `binary.ts`/
+  `fakeSalt.ts`/`returnTo.ts`, which are pure)
+- `src/lib/auth/logout.ts`, `useRequireUnlockedSession.ts`,
+  `browserBinary.ts` (new, client-safe helpers — for Partner's future files
+  page to import)
+- `src/app/api/auth/register/route.ts`, `salt/route.ts`, `login/route.ts`,
+  `logout/route.ts` (new)
+- `src/proxy.ts` (new)
+- `src/app/(auth)/register/page.tsx` (new), `src/app/(auth)/login/page.tsx`
+  (rewritten with the real two-step flow)
+- `tests/auth/fakeSalt.test.ts`, `returnTo.test.ts`, `binary.test.ts` (new)
+- `vitest.config.mts` (added a `@` path alias so Vitest resolves the same
+  `@/lib/...` imports Next.js does)
+- `.env.local.example` (recreated — see note below), `README.md` (small
+  addition), this file
+
+**Known limitations (worth discussing, not fully solved):**
+- **Registration reveals which emails are registered.** The 409 "Email
+  already registered" response is a real enumeration leak, independent of
+  the salt endpoint's protection (that only covers login). Mitigation is
+  rate-limiting the signal (20 duplicate-email responses per IP per 15 min)
+  rather than hiding the message, since hiding it would be unusual UX for a
+  completely normal "I already have an account" case.
+- **The per-email login rate limit (5 failed attempts / 15 min) is itself a
+  lockout vector**: anyone who knows a victim's email can lock them out of
+  their own account just by failing their password 5 times. A second,
+  per-IP limit (20/15 min) caps how cheaply that can be done from one
+  source, but an attacker with multiple IPs still isn't fully stopped.
+- **The "no such user" timing defense is best-effort, not perfect.** The
+  login route always runs a `crypto.timingSafeEqual` comparison, even for a
+  nonexistent email (against a fixed dummy hash), so the two code paths do
+  roughly the same work — but a sufficiently precise timing attack (e.g. the
+  DB lookup itself takes measurably different time for a hit vs. a miss)
+  isn't ruled out. This narrows a timing side channel, it doesn't close it.
+- **The per-IP rate-limit bucket is shared by everyone without a
+  `x-forwarded-for` header** (e.g. local dev without a proxy in front) —
+  fine for testing the mechanism, not meaningful IP-level isolation in that
+  environment.
+
+**What to verify:**
+- `.env.local.example` had been deleted from this branch (and `README.md`
+  reverted to the default `create-next-app` content) by earlier commits of
+  yours — I recreated the env example with placeholders only and added a
+  small environment-variables note to the README rather than reinstating my
+  old Stage 0 rewrite, since the revert looked deliberate. Worth confirming
+  that's what you wanted.
+- Register auto-logs in (creates a session immediately) rather than
+  requiring a separate login step afterward — confirmed with you during
+  planning, but worth re-checking it matches what you want in practice.
+- The private-key AAD's `userId` is a `crypto.randomUUID()` the client
+  generates before the server has assigned anything, sent to the server as
+  the new user's `_id` — also confirmed during planning, flagging again
+  since it's a real (if minor) protocol detail to be able to explain.
+- `src/proxy.ts` only protects `/files` right now (the only existing
+  protected route) — Partner's future file API routes need their own
+  `requireSession()` call too, per Next's own docs recommending against
+  relying on Proxy alone.
+- Manual end-to-end check still needed: register → land on `/files`
+  (expected to 404/blank until Partner builds that page — only the
+  session/cookie/proxy-redirect behavior is what's being verified); log out
+  → `/files` redirects to `/login`; 6 failed logins for one email → rate
+  limited; wrong-password and nonexistent-email both show the identical
+  error text.
