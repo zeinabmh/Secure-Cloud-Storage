@@ -1,0 +1,126 @@
+# Secure Cloud Storage (CENG625 project)
+
+Zero-knowledge encrypted cloud storage web app for the CENG625 Cryptography course.
+Files are encrypted in the browser before upload. The server stores only ciphertext,
+wrapped keys and signatures, and must never see plaintext, passwords or usable keys.
+
+## Stack
+
+- Next.js (App Router, TypeScript), deployed on Vercel
+- Tailwind CSS v4, with design tokens defined as CSS variables (see `src/app/globals.css`)
+- Web Crypto API (`crypto.subtle`) for AES-GCM, HKDF, X25519, Ed25519, SHA-256
+- `hash-wasm` for Argon2id (the only extra crypto dependency)
+- MongoDB Atlas with the official `mongodb` driver (no Mongoose)
+- Vitest for unit tests, Cypress for end-to-end tests
+- Keep dependencies minimal. Ask before adding any package.
+
+## Architecture
+
+- All application code lives under `src/` (`src/app/`, `src/lib/`, `src/components/`).
+- `src/lib/crypto/` holds all crypto, client side only:
+  - `kdf.ts`: Argon2id (64 MiB, 3 passes, parallelism 1, 16-byte salt, 32-byte output) then HKDF-SHA-256 into `authKey` (info "auth-v1") and `kek` (info "kek-v1")
+  - `symmetric.ts`: AES-256-GCM encrypt/decrypt with a fresh 12-byte IV per call and AAD
+  - `asymmetric.ts`: X25519 and Ed25519 key generation
+  - `keystore.ts`: locks private keys with the KEK (AES-GCM) and holds unlocked keys in memory for the session
+  - `signature.ts`: Ed25519 sign and verify of the canonical file data
+  - `fingerprint.ts`: SHA-256 public-key fingerprints for display
+  - `wrap.ts`: ECIES file-key wrapping: ephemeral X25519 key pair, ECDH, HKDF (info "file-key-wrap-v1", salt = ephemeral public key + recipient public key), AES-GCM
+  - `aad.ts`: one helper that builds AAD bytes, used by both encrypt and decrypt
+- `src/app/api/` holds server routes: auth, files, chunks, share, revoke. They never decrypt anything.
+- Server checks login by comparing SHA-256(authKey) with the stored hash.
+
+## Data model (MongoDB)
+
+- `users`: email, salt, authKeyHash, encPublicKey, signPublicKey, encPrivateKey {iv, ct}, signPrivateKey {iv, ct}
+- `files`: ownerId, version, encName {iv, ct}, totalChunks, signature, access: [{ userId, wrappedKey, ephPub }]
+- `chunks`: fileId, version, index, iv, ct (ciphertext with the 16-byte GCM tag appended)
+- Store all binary values as BinData/Buffer, not base64 strings.
+
+## Crypto rules (never break these)
+
+- Never use `Math.random()`. Use `crypto.getRandomValues` or `crypto.subtle.generateKey`.
+- Never reuse an IV with the same key. New random 96-bit IV for every encryption.
+- One random 256-bit file key per file. New file key when access is revoked.
+- AAD for chunks = { fileId, version, index, isLast }. AAD for private keys = { userId, type }. AAD for filenames = { fileId, version, field: "name" }.
+- Sign SHA-256 of all ciphertext chunk hashes + fileId + version + ownerId + encName, in a fixed canonical order.
+- Verify the signature and version before decrypting on download. Reject on any failure.
+- KEK and imported private keys are non-extractable `CryptoKey` objects, kept in memory only, cleared on logout.
+- Never log, persist in localStorage, or send keys, passwords or plaintext.
+- Return the same generic error for a wrong key and tampered data.
+- Never commit `.env` files or secrets.
+
+## Design
+
+Match the mockups in `design/` (`login.png`, `files.png`). Dark UI with one vivid purple accent.
+
+- Background `#232325`, surfaces and inputs `#2E2E33`, borders `#5C5C63`, row dividers `#3A3A3F`
+- Accent purple `#C000FF` (primary buttons, table header underline, wax seal, file icons)
+- Text `#F2F2F2`, muted text `#A9A9B0`
+- Status: "Verified" in light purple `#E07BFF` with a check icon, "Blocked" in coral `#F0806A` with a warning icon
+- Typography: heavy, tight grotesque for headings (use Geist from Next.js unless told otherwise), bold labels
+- Login: split screen. Left half is purple with the white "Secure Cloud Storage" wordmark at top and a dark envelope with a purple wax seal and keyhole at the bottom (build it in SVG). Right half is the sign-in form: Email, Password, purple "Sign in" button, outlined "Use my recovery key" button.
+- Files page: table with columns Name, Signed by, Size, Changed, Check. "Verified" means the signature and version checks passed. "Blocked" means a signature or GCM check failed.
+- Recovery key is future work: show the button but disabled, with a "Coming soon" tooltip.
+
+## Team and ownership
+
+Two members. Each owns files and stages. Before editing, ask which member is working
+in this session, and only edit that member's files plus shared files. If a task needs
+a change in the other member's files, describe the change instead of making it.
+
+| Area                                                                                | Owner   | Files                                                                              |
+| ------------------------------------------------------------------------------------ | ------- | ----------------------------------------------------------------------------------- |
+| Key derivation (Argon2id + HKDF)                                                    | Zee     | `src/lib/crypto/kdf.ts`                                                             |
+| Key pairs, locking private keys with the KEK                                        | Zee     | `src/lib/crypto/asymmetric.ts` (key generation part), `src/lib/crypto/keystore.ts`  |
+| File-key wrapping and unwrapping (ECIES)                                            | Zee     | `src/lib/crypto/wrap.ts`                                                            |
+| Register, login, logout, password change                                            | Zee     | `src/app/(auth)/`, `src/app/api/auth/`                                              |
+| Sharing + fingerprints                                                              | Zee     | `src/app/api/share/`, share UI, `src/lib/crypto/fingerprint.ts`                     |
+| Chunked AES-GCM encryption + AAD                                                    | Partner | `src/lib/crypto/symmetric.ts`, `src/lib/crypto/aad.ts`                              |
+| Encrypted filenames                                                                 | Partner | `src/lib/crypto/symmetric.ts`                                                       |
+| Ed25519 signing and verification                                                    | Partner | `src/lib/crypto/signature.ts`                                                       |
+| Upload/download flow + versioning (rollback check)                                  | Partner | `src/app/api/files/`, `src/app/api/chunks/`, files UI                               |
+| Revocation (re-encrypt with a new file key)                                         | Partner | `src/app/api/revoke/`                                                              |
+| Attack tests                                                                        | Partner | `tests/attacks/`                                                                   |
+| Shared: UI shell and design tokens, API helpers, MongoDB schema, deployment, README | Both    | `src/app/layout.tsx`, `src/app/globals.css`, `src/lib/db.ts`, `README.md`           |
+
+Each member writes the unit tests for their own crypto files and the report sections for their own areas.
+Commit with your own Git account so contributions are visible.
+
+## Interface between the two halves
+
+Agree on these before Stage 2 and don't change them without telling the other member.
+
+```ts
+// src/lib/crypto/wrap.ts  (owner: Zee)
+// Wraps a 256-bit AES-GCM file key for one recipient.
+wrapFileKey(fileKey: CryptoKey, recipientPublicKey: CryptoKey, context: { fileId, version, userId })
+  → Promise<{ wrappedKey: Uint8Array, iv: Uint8Array, ephPub: Uint8Array }>
+
+// Unwraps a file key with the current user's private key. Throws on any failure.
+unwrapFileKey(wrapped: { wrappedKey, iv, ephPub }, myPrivateKey: CryptoKey, context: { fileId, version, userId })
+  → Promise<CryptoKey>   // AES-GCM, usages ['encrypt', 'decrypt']
+
+// src/lib/crypto/keystore.ts  (owner: Zee)
+// Returns the logged-in user's unlocked keys (in memory only).
+getSession() → { userId, encPrivateKey: CryptoKey, signPrivateKey: CryptoKey, encPublicKey: CryptoKey, signPublicKey: CryptoKey }
+```
+
+The partner's upload code generates the file key, calls `wrapFileKey` for the owner, and signs with
+`getSession().signPrivateKey`. The download code calls `unwrapFileKey`, verifies, then decrypts.
+
+## Build stages (do one at a time)
+
+0. Setup (both): Next.js project, MongoDB connection, folder structure, README, .gitignore, design tokens, login and files page UI with mock data
+1. Key management and login (Zee): register, Argon2id + HKDF, key pairs, encrypted private keys, login, logout, `keystore.ts`, `wrap.ts` with unit tests
+   1b. In parallel (Partner): `symmetric.ts`, `aad.ts`, `signature.ts` with unit tests, using mock keys
+2. Encrypted upload and download (Partner): chunking (1 MB), AES-GCM with AAD, encrypted filenames, Ed25519 signature, wrap file key via `wrapFileKey`, download with verify then decrypt
+3. Sharing (Zee): recipient public key, SHA-256 fingerprint display, wrap file key for recipient
+4. Revocation (Partner) and password change (Zee): re-encrypt with a new file key in a MongoDB transaction; password change re-encrypts only private keys
+5. Testing (both): each member's unit tests, Cypress flows, attack tests (tampering, rollback, key substitution, file swap, chunk reorder/drop, wrong password, access after revoke)
+
+## How to work with me
+
+- Start each stage in plan mode and wait for my approval before editing.
+- Keep changes small and explain every crypto decision in plain words so I can defend it in the Q&A.
+- After each stage, list the files changed and how to test them, then suggest a commit message.
+- I must declare AI use in the report: at the end of each stage, add a short entry to `AI_USAGE.md` (what you helped with, which files, what I should verify).
