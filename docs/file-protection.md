@@ -1,8 +1,8 @@
-﻿# File protection and access revocation
+# File protection and access revocation
 
 ## Project objective and contributions
 
-The application lets a user store and share files while keeping readable contents and filenames in the browser. Zee implemented account access, key management, public key lookup, the fingerprint dialog and key rewrapping. Hanan's assigned work covers file encryption, signatures, the file list, transfer routes, share integration, revocation and validation. The implementation uses the existing Next.js application and MongoDB driver.
+The application lets a user store and share files while keeping readable contents and filenames in the browser. Zee implemented account access, key management, login key checks, public key lookup, fingerprints, contact pinning, the share dialog and key rewrapping. Hanan's assigned work covers file encryption, signatures, the file list, transfer routes, the sharing API and its integration on the files page, revocation and validation. The implementation uses the existing Next.js application and MongoDB driver.
 
 ## Why use two kinds of keys?
 
@@ -18,19 +18,19 @@ AES-GCM processes large files in small pieces. Every new version uses one random
 
 ## Validation
 
-The default Vitest suite passed 78 tests. Cases include empty and multi-chunk files, Unicode names, modified bytes, tags, IVs, signatures and filenames, file swaps, missing or reordered chunks and replay of an older signed version. A separate Atlas integration test passed using three synthetic identities, mocked session and fetch boundaries, real route handlers and isolated database collections. It checked unauthorized reads, sharing, rejected incomplete membership, successful rotation, old chunk removal, denial to the removed user, and continued access for the retained user. TypeScript and the production build also passed. This does not establish end-to-end browser coverage.
+The revised default Vitest suite passed 109 tests, including pinned signer checks, forged grant rejection, recipient downloads, post-rotation key separation, session errors and upload limits. Cases include empty and multi-chunk files, Unicode names, modified bytes, tags, IVs, signatures and filenames, file swaps, missing or reordered chunks and replay of an older signed version. Before these revisions, a separate Atlas integration test passed using three synthetic identities, mocked session and fetch boundaries, real route handlers and isolated database collections. It checked unauthorized reads, sharing, rejected incomplete membership, successful rotation, old chunk removal, denial to the removed user, and continued access for the retained user. The latest Atlas run stopped at TLS connection setup before writing fixtures. Repeat the test after connectivity is restored. This does not establish end-to-end browser coverage.
 
 ## Limits and future work
 
 - A recipient can retain copies or keys from earlier versions. Revocation protects the new version.
-- A first-time recipient trusts the initial owner signing key supplied by the service. The browser remembers a digest and version locally. Clearing browser storage or switching devices loses that history. A trusted cross-device history and independent owner verification would improve this.
+- A first-time recipient must compare the fingerprint of both owner keys over an independent channel. Unknown signers cannot reveal a filename or contents. A changed key blocks access. The browser remembers a digest and version locally. Clearing browser storage or switching devices loses that history. A trusted cross-device history would improve this.
 - File sizes, timestamps, membership and traffic patterns remain visible. A compromised browser or malicious application delivery can expose plaintext.
-- Full integrity checking reads every chunk on listing. The browser accumulates file data in memory, and publication must fit the database transaction time limit. Large files need streaming and lazy verification. Production deployments also need storage quotas and request throttling.
+- Listing checks signed metadata without fetching file contents. A download or key rotation checks the actual chunks. Older records without a hash list require a download before showing the name. The browser accumulates file data in memory, and publication must fit the database transaction time limit. Large files would benefit from streaming. A 128 MiB quota applies separately to stored files and staged chunks. Each owner can submit 180 chunk requests per minute.
 - Manual browser testing is still needed for two separate signed-in profiles, accessibility, slow networks and interrupted uploads.
 
 ## Live demonstration
 
-Use disposable accounts and harmless sample data. Open two separate browser profiles. Upload a file larger than 1 MiB, explain the Verified indicator, download it and compare the bytes. Compare the recipient fingerprint with their Security page before sharing. Refresh the recipient's file list, download, then revoke from the owner profile. Refresh both lists. Explain why the recipient's earlier download remains. Show the rollback and tamper tests from the test suite without changing stored user files.
+Use disposable accounts and harmless sample data. Open two separate browser profiles. Upload a file larger than 1 MiB, explain the Verified indicator, download it and compare the bytes. Compare the recipient fingerprint with their Security page before sharing. Refresh the recipient's list and compare the owner's fingerprint before downloading. Then revoke from the owner profile. Refresh both lists. Explain why the recipient's earlier download remains. Show the rollback and tamper tests from the test suite without changing stored user files.
 
 ## Declaration of AI Tool Usage
 
