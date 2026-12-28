@@ -275,3 +275,6 @@ Codex helped with api/revoke, files route, files page and lib/files. Verified a 
 Codex helped with tests/attacks/files.test.ts and integration.test.ts. Ran the 78 default tests and a separate Atlas test using disposable collections and a mocked session. The test uses synthetic data only.
 
 
+## Hanan - docs(files): explain the design, validation and demonstration
+Codex helped with the README and docs/file-protection.md using the observed test results. Review the draft before including it in the joint report.
+
