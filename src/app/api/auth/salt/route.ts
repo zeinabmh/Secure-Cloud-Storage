@@ -2,8 +2,25 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getUsersCollection } from "@/lib/auth/db";
 import { bufferToB64, isNonEmptyString, toBuffer } from "@/lib/auth/binary";
 import { deriveFakeSalt } from "@/lib/auth/fakeSalt";
+import { requireSession } from "@/lib/auth/session";
 
 const MAX_EMAIL_LENGTH = 254;
+
+/**
+ * The signed-in user's own salt, for password change (the browser session
+ * holds a userId, not an email). Not a new exposure: POST below already gives
+ * the salt to anyone who knows the email.
+ */
+export async function GET() {
+  const session = await requireSession();
+  const users = await getUsersCollection();
+  const user =
+    session && (await users.findOne({ _id: session.userId }, { projection: { salt: 1 } }));
+  if (!user) {
+    return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+  }
+  return NextResponse.json({ salt: bufferToB64(toBuffer(user.salt)) });
+}
 
 export async function POST(request: NextRequest) {
   let body: { email?: unknown };

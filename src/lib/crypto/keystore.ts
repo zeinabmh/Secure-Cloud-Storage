@@ -90,6 +90,39 @@ export async function unlockPrivateKey(
 }
 
 /**
+ * Password change: moves a locked private key from the old KEK to the new one.
+ *
+ * The session's private keys are non-extractable, so they can't be exported
+ * and locked again. Instead this decrypts the stored copy and immediately
+ * re-encrypts the same pkcs8 bytes. The bytes are never imported as a key.
+ *
+ * The AAD stays the same because the key still belongs to the same user and
+ * has the same type. The IV is fresh, as for every encryption. A wrong old
+ * KEK, tampered data and a wrong context all fail the same GCM tag check.
+ */
+export async function relockPrivateKey(
+  locked: LockedKey,
+  oldKek: CryptoKey,
+  newKek: CryptoKey,
+  context: LockContext,
+): Promise<LockedKey> {
+  const additionalData = buildKeystoreAad(context);
+  const pkcs8 = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: locked.iv, additionalData },
+    oldKek,
+    locked.ct,
+  );
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, newKek, pkcs8);
+    return { iv, ct: new Uint8Array(ct) };
+  } finally {
+    // Runs even if encryption fails. Best-effort; JS can't guarantee erasure.
+    new Uint8Array(pkcs8).fill(0);
+  }
+}
+
+/**
  * Registration generates private keys as extractable (asymmetric.ts's
  * generateUserKeyPairs), so lockPrivateKey can export them once for storage.
  * After that export, the in-memory session must NOT keep using those
