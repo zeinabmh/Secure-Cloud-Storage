@@ -8,7 +8,7 @@ import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import VerifySignerDialog from "@/components/VerifySignerDialog";
 import { pinnedEmail } from "@/lib/crypto/contacts";
-import { signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import { listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
@@ -50,8 +50,9 @@ export default function FilesPage() {
         try {
           const trust=await signerStatus(row.item);
           if(trust==="unverified") status="Signer not verified";
-          if(trust==="trusted") {
-            name=(await openFile(row.item)).filename;
+          if(trust==="trusted" && !row.item.hashes) status="Download to verify";
+          if(trust==="trusted" && row.item.hashes) {
+            name=await listName(row.item);
             status="Verified";
           }
         } catch { status="Blocked"; }
@@ -108,13 +109,14 @@ export default function FilesPage() {
       const item=row.item;
       if(row.status==="Signer not verified") return <button className={button} disabled={busy}
         onClick={()=>setVerify(item)}>Compare fingerprint</button>;
-      if(row.status!=="Verified") return <span aria-label="Unavailable">—</span>;
+      if(row.status!=="Verified" && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
         <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
           const {blob,filename}=await openFile(item);save(blob,filename);
+          setRows(old=>old.map(r=>r.id===row.id?{...r,name:filename,status:"Verified"}:r));
         },"Download ready.",row)}>Download</button>
-        {!!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
-        {item.members.filter(m=>m.userId!==item.ownerId).map(m=>
+        {row.status==="Verified" && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
+        {row.status==="Verified" && item.members.filter(m=>m.userId!==item.ownerId).map(m=>
           <button key={m.userId} className={button+" text-blocked"} disabled={busy} onClick={()=>{
             if(window.confirm("Remove access for "+m.email+"? Previous downloads will remain readable.")){
               void act("Creating a new encrypted version…",()=>revoke(item,m.userId),"Access removed.");

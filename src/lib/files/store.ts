@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type ClientSession } from "mongodb";
 import clientPromise from "@/lib/db";
 import { requireSession } from "@/lib/auth/session";
@@ -7,7 +8,7 @@ export type Part = { iv: Buffer; ct: Buffer };
 export type Grant = { userId: string; iv: Buffer; wrappedKey: Buffer; ephPub: Buffer; proof: Buffer; encPublicKey: Buffer };
 export type RecordDoc = {
   _id: string; version: number; ownerId: string; encName: Part; size: number;
-  totalChunks: number; createdAt: Date; changedAt: Date; signature: Buffer; access: Grant[];
+  hashes?: Buffer[]; totalChunks: number; createdAt: Date; changedAt: Date; signature: Buffer; access: Grant[];
 };
 type Chunk = Part & {fileId: string; version: number; index: number; uploadId?: string; ownerId?: string; expiresAt?: Date};
 export const MB = 1048576;
@@ -87,12 +88,14 @@ export function metadata(p: Record<string,unknown>, ownerId: string): RecordDoc 
 export async function publish(db: Store, doc: RecordDoc, uploadId: string, session: ClientSession) {
   const {ownerId,version,_id:fileId,totalChunks,size}=doc;
   const filter={ownerId,version,fileId,uploadId};
+  doc.hashes=[];
   let index=0;
   const cursor=db.pending.find(filter,{session}).sort({index:1}).batchSize(2);
   for await (const chunk of cursor) {
     check(chunk.index===index && index<totalChunks);
     const expected=index===totalChunks-1 ? size-index*MB : MB;
     check(chunk.ct.length===expected+16);
+    doc.hashes.push(createHash("sha256").update(chunk.iv).update(chunk.ct).digest());
     await db.chunks.insertOne({fileId,version,index,ct:chunk.ct,iv:chunk.iv},{session});
     index++;
   }

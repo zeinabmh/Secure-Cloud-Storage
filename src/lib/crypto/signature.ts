@@ -1,4 +1,4 @@
-﻿import { encodeB64 } from "@/lib/auth/browserBinary";
+import { encodeB64 } from "@/lib/auth/browserBinary";
 import type { Encrypted } from "./symmetric";
 
 const hash = async (bytes: Uint8Array<ArrayBuffer>) =>
@@ -16,6 +16,10 @@ export async function buildSignedData(
     bytes.set(ct, iv.length);
     hashes.push(encodeB64(await hash(bytes)));
   }
+  return signedManifest(hashes,fileId,version,ownerId,name);
+}
+
+export function signedManifest(hashes:string[], fileId:string, version:number, ownerId:string, name:Encrypted) {
   return hash(new TextEncoder().encode(JSON.stringify([
     "file-v1", hashes, fileId, version, ownerId, encodeB64(name.iv), encodeB64(name.ct),
   ])));

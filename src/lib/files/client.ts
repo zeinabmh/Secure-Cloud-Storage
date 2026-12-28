@@ -4,14 +4,14 @@ import { getSession } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
 import { rewrapForRecipient, type AccessEntry } from "@/lib/crypto/share";
-import { buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
+import { signedManifest, buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
 import { encryptFile, encryptName, decryptFile, decryptName, generateFileKey, type Encrypted } from "@/lib/crypto/symmetric";
 import type { ShareRecipient } from "@/components/ShareDialog";
 
 type Packed={iv:string;ct:string};
 export type Item={
   fileId:string; version:number; ownerId:string; ownerEmail:string; encPublicKey:string; signPublicKey:string;
-  size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
+  hashes?:string[]; size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
   members:{userId:string;email:string;proof:string;encPublicKey:string}[];
   wrapped:{iv:string;wrappedKey:string;ephPub:string};
 };
@@ -59,7 +59,7 @@ export async function signerStatus(item:Item) {
   return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),signPublicKey:decode(item.signPublicKey)});
 }
 
-export async function openFile(item:Item) {
+async function readFile(item:Item, preview:boolean) {
   check(await signerStatus(item)==="trusted");
   const me=getSession();
   const {fileId,version,ownerId,totalChunks}=item;
@@ -67,20 +67,32 @@ export async function openFile(item:Item) {
   check(totalChunks===Math.max(1,Math.ceil(item.size/1048576)));
   const key=await unwrapFileKey(wrapped(item),me.encPrivateKey,me.encPublicKey,{fileId,version,userId:me.userId});
   const chunks:Encrypted[]=[];
-  for(let index=0;index<totalChunks;index++) {
+  const hashes=preview ? item.hashes : undefined;
+  if(preview) check(hashes && hashes.length===totalChunks);
+  for(let index=0;!preview && index<totalChunks;index++) {
     const query=new URLSearchParams({fileId,version:String(version),index:String(index)});
     chunks.push(unpack(await request<Packed>("chunks?"+query)));
   }
   const name=unpack(item.encName);
-  const data=await buildSignedData(chunks,fileId,version,ownerId,name);
+  const data=await (hashes ? signedManifest(hashes,fileId,version,ownerId,name) : buildSignedData(chunks,fileId,version,ownerId,name));
   const signer=ownerId===me.userId ? me.signPublicKey : await importPublicKeyRaw(decode(item.signPublicKey),"Ed25519");
   check(await verifyFile(signer,decode(item.signature),data));
   const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(signer))));
   remember(localStorage,me.userId,fileId,version,digest);
-  const blob=await decryptFile(key,chunks,fileId,version);
-  check(blob.size===item.size && getSession()===me);
+  const blob=preview ? null : await decryptFile(key,chunks,fileId,version);
+  if(blob) check(blob.size===item.size);
   const filename=await decryptName(key,name,fileId,version);
   check(getSession()===me);
+  return {blob,filename};
+}
+
+export async function listName(item:Item) {
+  return (await readFile(item,true)).filename;
+}
+
+export async function openFile(item:Item) {
+  const {blob,filename}=await readFile(item,false);
+  check(blob);
   return {blob,filename};
 }
 

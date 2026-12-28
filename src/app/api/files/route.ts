@@ -9,7 +9,7 @@ export const GET = route(async (_req,user,db)=>{
     const owner=byId.get(d.ownerId);
     const mine=d.access.find(g=>g.userId===user)!;
     return {fileId:d._id,version:d.version,ownerId:d.ownerId,size:d.size,totalChunks:d.totalChunks,
-      changedAt:d.changedAt,encName:pack(d.encName),signature:b64(d.signature),
+      hashes:d.hashes?.map(b64),changedAt:d.changedAt,encName:pack(d.encName),signature:b64(d.signature),
       ownerEmail:owner?.email,encPublicKey:owner && b64(owner.encPublicKey),signPublicKey:owner && b64(owner.signPublicKey),
       wrapped:{iv:b64(mine.iv),ephPub:b64(mine.ephPub),wrappedKey:b64(mine.wrappedKey)},
       members:d.ownerId===user ? d.access.map(g=>({userId:g.userId,email:byId.get(g.userId)?.email,
@@ -24,8 +24,8 @@ export const POST = route(async (req,user,db)=>{
   const owner=await db.users.findOne({_id:user},{projection:{encPublicKey:1}});
   check(owner && owner.encPublicKey.equals(doc.access[0].encPublicKey));
   await db.client.withSession(s=>s.withTransaction(async ()=>{
-    await db.files.insertOne(doc,{session:s});
     await publish(db,doc,id(p.uploadId),s);
+    await db.files.insertOne(doc,{session:s});
   }));
   return json({ok:true},201);
 });
