@@ -1,13 +1,25 @@
-import { encodeB64 as encode } from "@/lib/auth/browserBinary";
+import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
 import { getSession } from "@/lib/crypto/keystore";
-import { exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
-import { wrapFileKey } from "@/lib/crypto/wrap";
+import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
+import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
 import { type AccessEntry } from "@/lib/crypto/share";
-import { buildSignedData, signFile } from "@/lib/crypto/signature";
-import { encryptFile, encryptName, generateFileKey, type Encrypted } from "@/lib/crypto/symmetric";
+import { buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
+import { encryptFile, encryptName, decryptFile, decryptName, generateFileKey, type Encrypted } from "@/lib/crypto/symmetric";
 
+type Packed={iv:string;ct:string};
+export type Item={
+  fileId:string; version:number; ownerId:string; ownerEmail:string; signPublicKey:string;
+  size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
+  members:{userId:string;email:string;proof:string;encPublicKey:string}[];
+  wrapped:{iv:string;wrappedKey:string;ephPub:string};
+};
 export type Recipient={userId:string;encPublicKey:CryptoKey};
 const pack=(p:Encrypted)=>({iv:encode(p.iv),ct:encode(p.ct)});
+const unpack=(p:Packed)=>({iv:decode(p.iv),ct:decode(p.ct)});
+function wrapped(item:Item) {
+  const w=item.wrapped;
+  return {iv:decode(w.iv),wrappedKey:decode(w.wrappedKey),ephPub:decode(w.ephPub)};
+}
 function approval(fileId:string,version:number,userId:string,publicKey:string) {
   return new TextEncoder().encode(JSON.stringify(["grant-v1",fileId,version,userId,publicKey]));
 }
@@ -23,8 +35,45 @@ async function request<T>(path:string, body?:unknown, method=body?"POST":"GET"):
   if(!res.ok) throw new Error("Blocked");
   return res.json();
 }
+export const listFiles=()=>request<Item[]>("files");
+
 function check(ok:unknown):asserts ok {
   if(!ok) throw new Error("Blocked");
+}
+
+// Store a high-water mark and a digest only. Never persist keys or filenames.
+export function remember(storage:Storage, user:string, fileId:string, version:number, signer:string) {
+  const slot="verified-v1:"+user+":"+fileId;
+  const old=storage.getItem(slot);
+  if(old) {
+    const previous=JSON.parse(old);
+    check(previous.version<=version && previous.signer===signer);
+  }
+  storage.setItem(slot,JSON.stringify({version,signer}));
+}
+
+export async function openFile(item:Item) {
+  const me=getSession();
+  const {fileId,version,ownerId,totalChunks}=item;
+  check(Number.isSafeInteger(version) && version>0 && Number.isSafeInteger(item.size) && item.size>=0);
+  check(totalChunks===Math.max(1,Math.ceil(item.size/1048576)));
+  const key=await unwrapFileKey(wrapped(item),me.encPrivateKey,me.encPublicKey,{fileId,version,userId:me.userId});
+  const chunks:Encrypted[]=[];
+  for(let index=0;index<totalChunks;index++) {
+    const query=new URLSearchParams({fileId,version:String(version),index:String(index)});
+    chunks.push(unpack(await request<Packed>("chunks?"+query)));
+  }
+  const name=unpack(item.encName);
+  const data=await buildSignedData(chunks,fileId,version,ownerId,name);
+  const signer=ownerId===me.userId ? me.signPublicKey : await importPublicKeyRaw(decode(item.signPublicKey),"Ed25519");
+  check(await verifyFile(signer,decode(item.signature),data));
+  const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(signer))));
+  remember(localStorage,me.userId,fileId,version,digest);
+  const blob=await decryptFile(key,chunks,fileId,version);
+  check(blob.size===item.size && getSession()===me);
+  const filename=await decryptName(key,name,fileId,version);
+  check(getSession()===me);
+  return {blob,filename};
 }
 
 export async function prepareVersion(blob:Blob, filename:string, fileId:string, version:number, recipients:Recipient[]) {

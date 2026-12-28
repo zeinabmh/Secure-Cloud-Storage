@@ -1,4 +1,17 @@
-﻿import { route, check, json, id, integer, part, MB } from "@/lib/files/store";
+﻿import { route, check, json, id, integer, part, pack, MB } from "@/lib/files/store";
+
+export const GET = route(async (req,user,db)=>{
+  const q=new URL(req.url).searchParams;
+  const fileId=id(q.get("fileId"));
+  const version=integer(Number(q.get("version")),1);
+  check(q.has("index"));
+  const index=integer(Number(q.get("index")));
+  const file=await db.files.findOne({_id:fileId,version,"access.userId":user});
+  check(file && index<file.totalChunks);
+  const chunk=await db.chunks.findOne({fileId,version,index});
+  check(chunk);
+  return json(pack(chunk));
+});
 
 export const POST = route(async (req,user,db)=>{
   const p=await req.json();
