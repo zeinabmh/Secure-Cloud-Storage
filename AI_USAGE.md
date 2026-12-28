@@ -255,3 +255,7 @@ All 58 tests passed locally. Review the AAD order and final-chunk flag,
 and verify during upload integration that each version gets a new key
 and that the same key is wrapped for recipients. Signatures are pending.
 
+## Hanan - feat(crypto): sign encrypted file versions and authenticate chunks
+Codex helped with signature.ts and signature.test.ts. Verified Ed25519 signatures and rejection of altered metadata in Vitest.
+
+
