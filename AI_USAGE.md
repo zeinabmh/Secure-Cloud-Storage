@@ -259,3 +259,7 @@ and that the same key is wrapped for recipients. Signatures are pending.
 Codex helped with signature.ts and signature.test.ts. Verified Ed25519 signatures and rejection of altered metadata in Vitest.
 
 
+## Hanan - feat(files): add responsive verification table
+Codex helped with src/app/files/FileTable.tsx. Compared the five metadata columns and status colors with the supplied mockup. Check interaction in the integrated page.
+
+
