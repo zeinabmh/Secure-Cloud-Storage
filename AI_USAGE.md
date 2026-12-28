@@ -247,3 +247,11 @@ files were touched. Nothing changes real file access yet.
   look the user up again.
 - With two accounts, check that the fingerprint in the dialog is the same as
   the one on the other user's Settings > Security page.
+
+## Stage 1b (Hanan) - AES-GCM and AAD
+Codex helped implement and explain src/lib/crypto/symmetric.ts and
+src/lib/crypto/aad.ts and write tests/crypto/symmetric.test.ts.
+All 58 tests passed locally. Review the AAD order and final-chunk flag,
+and verify during upload integration that each version gets a new key
+and that the same key is wrapped for recipients. Signatures are pending.
+
