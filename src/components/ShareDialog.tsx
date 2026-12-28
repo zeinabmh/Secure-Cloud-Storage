@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Fingerprint from "@/components/Fingerprint";
+import FingerprintCheck from "@/components/FingerprintCheck";
 import { decodeB64 } from "@/lib/auth/browserBinary";
 import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
+import { contactStatus, pinContact } from "@/lib/crypto/contacts";
 import { fingerprint } from "@/lib/crypto/fingerprint";
 import { getSession } from "@/lib/crypto/keystore";
 
@@ -18,9 +19,10 @@ export interface ShareRecipient {
 
 interface ShareDialogProps {
   /**
-   * Called once the user confirms the fingerprints match. Use the keys passed
-   * here and don't look the user up again: these are the keys that were
-   * compared, and a second lookup would let the server swap them.
+   * Called once the user confirms the fingerprints match and the contact is
+   * pinned. Use the keys passed here and don't look the user up again: these
+   * are the keys that were compared, and a second lookup would let the server
+   * swap them.
    */
   onConfirm: (recipient: ShareRecipient) => void;
   onClose: () => void;
@@ -53,6 +55,14 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
   // the user compares is exactly what the file key gets wrapped for.
   const encRaw = decodeB64(data.encPublicKey);
   const signRaw = decodeB64(data.signPublicKey);
+  const status = await contactStatus({
+    userId: data.userId,
+    encPublicKey: encRaw,
+    signPublicKey: signRaw,
+  });
+  if (status === "changed") {
+    return { error: "This contact's key has changed. Don't share." };
+  }
   return {
     recipient: {
       userId: data.userId,
@@ -99,6 +109,18 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
     } finally {
       setIsLookingUp(false);
     }
+  }
+
+  function handleConfirm() {
+    if (!found || !isMatchConfirmed) return;
+    const { userId, email: comparedEmail } = found.recipient;
+    try {
+      pinContact({ userId, email: comparedEmail, fingerprint: found.fingerprint });
+    } catch {
+      setError("Couldn't save this contact, so nothing was shared.");
+      return;
+    }
+    onConfirm(found.recipient);
   }
 
   return (
@@ -153,25 +175,13 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
       )}
 
       {found && (
-        <div className="mt-6">
-          <p className="mb-3 break-words font-bold">
-            Fingerprint for {found.recipient.email}
-          </p>
-          <Fingerprint value={found.fingerprint} />
-          <p className="mt-4 text-sm text-text-muted">
-            Ask them to read their fingerprint from Settings and compare it. Do this by phone or in
-            person, not through this app. If it doesn&apos;t match, don&apos;t share.
-          </p>
-          <label className="mt-4 flex cursor-pointer items-center gap-3 font-bold">
-            <input
-              type="checkbox"
-              checked={isMatchConfirmed}
-              onChange={(e) => setIsMatchConfirmed(e.target.checked)}
-              className="h-5 w-5 accent-accent"
-            />
-            The fingerprints match
-          </label>
-        </div>
+        <FingerprintCheck
+          email={found.recipient.email}
+          fingerprint={found.fingerprint}
+          mismatchAdvice="don't share"
+          isConfirmed={isMatchConfirmed}
+          onConfirmedChange={setIsMatchConfirmed}
+        />
       )}
 
       <div className="mt-8 flex justify-end gap-3">
@@ -185,9 +195,7 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
         <button
           type="button"
           disabled={!found || !isMatchConfirmed}
-          onClick={() => {
-            if (found && isMatchConfirmed) onConfirm(found.recipient);
-          }}
+          onClick={handleConfirm}
           className="h-12 rounded-lg bg-accent px-6 font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           Share
