@@ -1,5 +1,5 @@
 import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
-import { contactStatus } from "@/lib/crypto/contacts";
+import { contactStatus, pinnedEmail } from "@/lib/crypto/contacts";
 import { getSession } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
@@ -12,7 +12,7 @@ type Packed={iv:string;ct:string};
 export type Item={
   fileId:string; version:number; ownerId:string; ownerEmail:string; encPublicKey:string; signPublicKey:string;
   hashes?:string[]; size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
-  members:{userId:string;email:string;proof:string;encPublicKey:string}[];
+  members:{userId:string;proof:string;encPublicKey:string}[];
   wrapped:{iv:string;wrappedKey:string;ephPub:string};
 };
 export type Recipient={userId:string;encPublicKey:CryptoKey};
@@ -147,7 +147,24 @@ export async function upload(file:File) {
   await request("files",doc);
 }
 
+export async function revokeLabels(item:Item) {
+  const me=getSession();
+  check(me.userId===item.ownerId);
+  const labels=new Map<string,string>();
+  for(const member of item.members) {
+    if(member.userId===me.userId) continue;
+    const {userId,encPublicKey,proof}=member;
+    check(!labels.has(userId));
+    check(await verifyFile(me.signPublicKey,decode(proof),approval(item.fileId,item.version,userId,encPublicKey)));
+    const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",decode(encPublicKey)));
+    const hex=Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
+    labels.set(userId,pinnedEmail(userId) ?? "Encryption key SHA-256 "+hex);
+  }
+  return labels;
+}
+
 export async function revoke(item:Item,removed:string) {
+  await revokeLabels(item);
   const me=getSession();
   check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
   const {blob,filename}=await openFile(item);

@@ -8,11 +8,11 @@ import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import VerifySignerDialog from "@/components/VerifySignerDialog";
 import { pinnedEmail } from "@/lib/crypto/contacts";
-import { IntegrityError, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import { IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
-type Entry=Row & {item:Item};
+type Entry=Row & {item:Item;labels?:Map<string,string>};
 const button="cursor-pointer rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface disabled:opacity-50 disabled:cursor-wait";
 function save(blob:Blob,name:string) {
   const url=URL.createObjectURL(blob);
@@ -46,6 +46,7 @@ export default function FilesPage() {
       setRows(entries);
       for(const row of entries) {
         if(run!==epoch.current) return;
+        let labels:Map<string,string>|undefined;
         let name="Encrypted file", status:Row["status"]="Blocked";
         try {
           const trust=await signerStatus(row.item);
@@ -53,11 +54,12 @@ export default function FilesPage() {
           if(trust==="trusted" && !row.item.hashes) status="Download to verify";
           if(trust==="trusted" && row.item.hashes) {
             name=await listName(row.item);
+            if(row.item.ownerId===me.userId) labels=await revokeLabels(row.item);
             status="Verified";
           }
         } catch(error) { status=error instanceof IntegrityError?"Blocked":"Unavailable"; }
         if(run!==epoch.current) return;
-        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status}:r));
+        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status,labels}:r));
       }
       setMessage(success);
     } catch(error) {
@@ -112,16 +114,18 @@ export default function FilesPage() {
       if(row.status!=="Verified" && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
         <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
-          const {blob,filename}=await openFile(item);save(blob,filename);
-          setRows(old=>old.map(r=>r.id===row.id?{...r,name:filename,status:"Verified"}:r));
+          const {blob,filename}=await openFile(item);
+          const labels=item.ownerId===getSession().userId?await revokeLabels(item):undefined;
+          save(blob,filename);
+          setRows(old=>old.map(r=>r.id===row.id?{...r,labels,name:filename,status:"Verified"}:r));
         },"Download ready.",row)}>Download</button>
         {row.status==="Verified" && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
-        {row.status==="Verified" && item.members.filter(m=>m.userId!==item.ownerId).map(m=>
-          <button key={m.userId} className={button+" text-blocked"} disabled={busy} onClick={()=>{
-            if(window.confirm("Remove access for "+m.email+"? Previous downloads will remain readable.")){
-              void act("Creating a new encrypted version…",()=>revoke(item,m.userId),"Access removed.");
+        {row.status==="Verified" && Array.from(row.labels??new Map<string,string>()).map(([userId,label])=>
+          <button key={userId} className={button+" text-blocked max-w-64 break-all"} disabled={busy} onClick={()=>{
+            if(window.confirm("Remove access for "+label+"? Previous downloads will remain readable.")){
+              void act("Creating a new encrypted version…",()=>revoke(item,userId),"Access removed.");
             }
-          }}>Revoke {m.email}</button>)}
+          }}>Revoke {label}</button>)}
       </div>;
     }}/>
     {!busy && !rows.length && !message && <div className="py-20 text-center">
