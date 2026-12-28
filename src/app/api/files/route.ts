@@ -1,4 +1,4 @@
-import { route, check, id, json, pack, b64, metadata, publish } from "@/lib/files/store";
+import { route, check, id, json, pack, b64, metadata, publish, grant, integer } from "@/lib/files/store";
 
 export const GET = route(async (_req,user,db)=>{
   const docs=await db.files.find({"access.userId":user}).sort({changedAt:-1}).toArray();
@@ -30,3 +30,15 @@ export const POST = route(async (req,user,db)=>{
   return json({ok:true},201);
 });
 
+// Adapter for the existing share dialog. Store the exact confirmed recipient key.
+export const PATCH = route(async(req,user,db)=>{
+  const p=await req.json();
+  const entry=grant(p.entry);
+  const recipient=await db.users.findOne({_id:entry.userId},{projection:{encPublicKey:1}});
+  check(recipient && recipient.encPublicKey.equals(entry.encPublicKey));
+  const result=await db.files.updateOne({_id:id(p.fileId),ownerId:user,version:integer(p.version,1),
+    $and:[{"access.userId":user},{"access.userId":{$ne:entry.userId}}],"access.255":{$exists:false}},
+    {$push:{access:entry}});
+  check(result.modifiedCount===1);
+  return json({ok:true});
+});

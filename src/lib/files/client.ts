@@ -2,9 +2,10 @@ import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBina
 import { getSession } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
-import { type AccessEntry } from "@/lib/crypto/share";
+import { rewrapForRecipient, type AccessEntry } from "@/lib/crypto/share";
 import { buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
 import { encryptFile, encryptName, decryptFile, decryptName, generateFileKey, type Encrypted } from "@/lib/crypto/symmetric";
+import type { ShareRecipient } from "@/components/ShareDialog";
 
 type Packed={iv:string;ct:string};
 export type Item={
@@ -101,3 +102,9 @@ export async function upload(file:File) {
   await request("files",doc);
 }
 
+export async function share(item:Item,recipient:ShareRecipient) {
+  const {fileId,version}=item;
+  const entry=await rewrapForRecipient(wrapped(item),getSession(),recipient.encPublicKey,
+    {fileId,version,recipientUserId:recipient.userId});
+  await request("files",{fileId,version,entry:await encodeGrant(entry,recipient.encPublicKey,fileId,version)},"PATCH");
+}

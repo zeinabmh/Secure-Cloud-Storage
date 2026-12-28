@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
-import { listFiles, openFile, upload, type Item } from "@/lib/files/client";
+import { listFiles, openFile, share, upload, type Item } from "@/lib/files/client";
+import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
 type Entry=Row & {item:Item};
@@ -28,6 +29,7 @@ export default function FilesPage() {
   const [rows,setRows]=useState<Entry[]>([]);
   const [busy,setBusy]=useState(true);
   const [message,setMessage]=useState("Checking files…");
+  const [sharing,setSharing]=useState<Item|null>(null);
 
   async function refresh(success="") {
     const run=++epoch.current;
@@ -99,10 +101,14 @@ export default function FilesPage() {
         <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
           const {blob,filename}=await openFile(item);save(blob,filename);
         },"Download ready.",row)}>Download</button>
+        {!!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
       </div>;
     }}/>
     {!busy && !rows.length && !message.startsWith("Could") && <div className="py-20 text-center">
       <h2 className="text-xl font-semibold">No files yet</h2><p className="mt-2 text-text-muted">Upload a file or ask someone to share one with you.</p>
     </div>}
+    {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
+      setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
+    }}/>}
   </main>;
 }

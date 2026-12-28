@@ -264,6 +264,6 @@ Codex helped with src/app/files/FileTable.tsx. Compared the five metadata column
 
 
 ## Hanan - feat(files): connect encrypted upload, verification and download
-Codex helped with the files page, lib/files and files and chunks handlers. Type-checked integration and confirmed anonymous GET returns 401. 
+Codex helped with the files page, lib/files and files and chunks handlers. Type-checked integration and confirmed anonymous GET returns 401. ShareDialog uses the confirmed recipient key via PATCH.
 
 
