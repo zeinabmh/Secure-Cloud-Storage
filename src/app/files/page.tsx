@@ -8,7 +8,7 @@ import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import VerifySignerDialog from "@/components/VerifySignerDialog";
 import { pinnedEmail } from "@/lib/crypto/contacts";
-import { listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import { IntegrityError, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
@@ -55,13 +55,13 @@ export default function FilesPage() {
             name=await listName(row.item);
             status="Verified";
           }
-        } catch { status="Blocked"; }
+        } catch(error) { status=error instanceof IntegrityError?"Blocked":"Unavailable"; }
         if(run!==epoch.current) return;
         setRows(old=>old.map(r=>r.id===row.id?{...r,name,status}:r));
       }
       setMessage(success);
-    } catch {
-      if(run===epoch.current) {setRows([]);setMessage("Could not load files. Refresh or sign in again.");}
+    } catch(error) {
+      if(run===epoch.current) {setRows([]);setMessage(errorText(error));}
     } finally {if(run===epoch.current) setBusy(false);}
   }
   useEffect(()=>{
@@ -76,9 +76,9 @@ export default function FilesPage() {
       await work();
       if(row) setMessage(success);
       else await refresh(success);
-    } catch {
-      if(row) setRows(old=>old.map(r=>r.id===row.id?{...r,status:"Blocked",name:"Encrypted file"}:r));
-      setMessage("Blocked. Nothing was downloaded. Refresh and try again.");
+    } catch(error) {
+      if(row && error instanceof IntegrityError) setRows(old=>old.map(r=>r.id===row.id?{...r,status:"Blocked",name:"Encrypted file"}:r));
+      setMessage(errorText(error));
     } finally {setBusy(false);}
   }
 
@@ -124,7 +124,7 @@ export default function FilesPage() {
           }}>Revoke {m.email}</button>)}
       </div>;
     }}/>
-    {!busy && !rows.length && !message.startsWith("Could") && <div className="py-20 text-center">
+    {!busy && !rows.length && !message && <div className="py-20 text-center">
       <h2 className="text-xl font-semibold">No files yet</h2><p className="mt-2 text-text-muted">Upload a file or ask someone to share one with you.</p>
     </div>}
     {verify && <VerifySignerDialog owner={{userId:verify.ownerId,email:verify.ownerEmail,

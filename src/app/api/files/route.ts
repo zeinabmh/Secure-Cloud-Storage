@@ -39,6 +39,6 @@ export const PATCH = route(async(req,user,db)=>{
   const result=await db.files.updateOne({_id:id(p.fileId),ownerId:user,version:integer(p.version,1),
     $and:[{"access.userId":user},{"access.userId":{$ne:entry.userId}}],"access.255":{$exists:false}},
     {$push:{access:entry}});
-  check(result.modifiedCount===1);
+  if(!result.modifiedCount) return json({error:"Already shared or changed"},409);
   return json({ok:true});
 });

@@ -1,4 +1,4 @@
-﻿import { route, check, json, id, integer, part, pack, MB } from "@/lib/files/store";
+import { route, check, json, id, integer, part, pack, MB } from "@/lib/files/store";
 
 export const GET = route(async (req,user,db)=>{
   const q=new URL(req.url).searchParams;
@@ -7,9 +7,10 @@ export const GET = route(async (req,user,db)=>{
   check(q.has("index"));
   const index=integer(Number(q.get("index")));
   const file=await db.files.findOne({_id:fileId,version,"access.userId":user});
-  check(file && index<file.totalChunks);
+  if(!file) return json({error:"Access unavailable"},403);
+  check(index<file.totalChunks);
   const chunk=await db.chunks.findOne({fileId,version,index});
-  check(chunk);
+  if(!chunk) return json({error:"Missing chunk"},422);
   return json(pack(chunk));
 });
 

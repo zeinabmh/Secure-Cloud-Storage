@@ -12,8 +12,9 @@ export type RecordDoc = {
 };
 type Chunk = Part & {fileId: string; version: number; index: number; uploadId?: string; ownerId?: string; expiresAt?: Date};
 export const MB = 1048576;
+export class InvalidRequest extends Error {}
 export function check(ok: unknown): asserts ok {
-  if (!ok) throw new Error("Blocked");
+  if (!ok) throw new InvalidRequest();
 }
 export function id(value: unknown) {
   check(typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value));
@@ -30,9 +31,11 @@ function bytes(value: unknown, min: number, max = min) {
   return b;
 }
 export function part(p: Record<string, unknown>, max: number): Part {
+  check(p);
   return {iv:bytes(p.iv,12), ct:bytes(p.ct,16,max+16)};
 }
 export function grant(p: Record<string, unknown>): Grant {
+  check(p);
   return {userId:id(p.userId), iv:bytes(p.iv,12), ephPub:bytes(p.ephPub,32),
     proof:bytes(p.proof,64),wrappedKey:bytes(p.wrappedKey,48), encPublicKey:bytes(p.encPublicKey,32)};
 }
@@ -67,8 +70,14 @@ export function route(run: (req: Request, user: string, db: Store) => Promise<Re
       }
       ready ??= collections().catch(e=>{ready=undefined; throw e;});
       return await run(req,session.userId,await ready);
-    } catch {
-      return json({error:"Blocked"},400);
+    } catch (error) {
+      if(error instanceof InvalidRequest || error instanceof SyntaxError)
+        return json({error:"Invalid request"},400);
+      if(error instanceof Error && "code" in error && error.code===11000)
+        return json({error:"Conflict"},409);
+      // No stack, request data, identifiers or database messages in logs.
+      console.error("File API failed",req.method,error instanceof Error && error.name.startsWith("Mongo")?"database":"internal");
+      return json({error:"Service unavailable"},503);
     }
   };
 }

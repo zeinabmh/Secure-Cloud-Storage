@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 export type Row = {
   id: string; name: string; owner: string; size: number; changed: string;
-  status: "Checking" | "Verified" | "Blocked" | "Signer not verified" | "Download to verify";
+  status: "Checking" | "Verified" | "Blocked" | "Signer not verified" | "Download to verify" | "Unavailable";
 };
 
 function sizeLabel(n: number) {

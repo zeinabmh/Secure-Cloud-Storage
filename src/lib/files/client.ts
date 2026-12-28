@@ -31,16 +31,33 @@ async function encodeGrant(g:AccessEntry, publicKey:CryptoKey,fileId:string,vers
   return {userId:g.userId,proof,encPublicKey:raw,
     wrappedKey:encode(g.wrappedKey),iv:encode(g.iv),ephPub:encode(g.ephPub)};
 }
+export class IntegrityError extends Error {}
+class ServiceError extends Error {}
+export function errorText(error:unknown) {
+  if(error instanceof IntegrityError) return "Blocked. File verification failed.";
+  if(error instanceof ServiceError) return error.message;
+  return "Unable to complete this operation. Refresh and try again.";
+}
 async function request<T>(path:string, body?:unknown, method=body?"POST":"GET"):Promise<T> {
-  const res=await fetch("/api/"+path,{method,cache:"no-store",...(body?{
+  let res:Response;
+  try { res=await fetch("/api/"+path,{method,cache:"no-store",...(body?{
     headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
-  if(!res.ok) throw new Error("Blocked");
-  return res.json();
+  } catch { throw new ServiceError("Connection lost. Check your network and retry."); }
+  if(res.status===422) throw new IntegrityError();
+  if(!res.ok) {
+    const messages:Record<number,string>={
+      401:"Session expired. Sign in again.",403:"Access is no longer available. Refresh your files.",
+      409:method==="PATCH"?"Already shared or file changed. Refresh your files.":"Upload conflict. Refresh and retry.",
+      413:"Storage limit exceeded.",429:"Upload rate limit reached. Try again later."
+    };
+    throw new ServiceError(messages[res.status] ?? (res.status>=500?"Service unavailable. Try again later.":"Request failed. Refresh and retry."));
+  }
+  try {return await res.json();} catch {throw new ServiceError("Incomplete response. Please retry.");}
 }
 export const listFiles=()=>request<Item[]>("files");
 
 function check(ok:unknown):asserts ok {
-  if(!ok) throw new Error("Blocked");
+  if(!ok) throw new IntegrityError();
 }
 
 // Store a high-water mark and a digest only. Never persist keys or filenames.
@@ -60,6 +77,15 @@ export async function signerStatus(item:Item) {
 }
 
 async function readFile(item:Item, preview:boolean) {
+  try { return await authenticate(item,preview); }
+  catch(error) {
+    if(error instanceof ServiceError || error instanceof IntegrityError) throw error;
+    if(error instanceof DOMException && ["OperationError","DataError","InvalidCharacterError"].includes(error.name))
+      throw new IntegrityError();
+    throw error;
+  }
+}
+async function authenticate(item:Item, preview:boolean) {
   check(await signerStatus(item)==="trusted");
   const me=getSession();
   const {fileId,version,ownerId,totalChunks}=item;
@@ -82,7 +108,7 @@ async function readFile(item:Item, preview:boolean) {
   const blob=preview ? null : await decryptFile(key,chunks,fileId,version);
   if(blob) check(blob.size===item.size);
   const filename=await decryptName(key,name,fileId,version);
-  check(getSession()===me);
+  if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
   return {blob,filename};
 }
 
@@ -109,7 +135,7 @@ export async function prepareVersion(blob:Blob, filename:string, fileId:string, 
   }));
   const uploadId=crypto.randomUUID();
   for (const [index,chunk] of chunks.entries()) {
-    check(getSession()===me);
+    if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
     await request("chunks",{fileId,version,uploadId,index,...pack(chunk)});
   }
   return {fileId,version,uploadId,size:blob.size,access,encName:pack(name),signature};
