@@ -1,4 +1,4 @@
-﻿import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { generateUserKeyPairs } from "@/lib/crypto/asymmetric";
 import { clearSession, setSession } from "@/lib/crypto/keystore";
 import { openFile, prepareVersion, type Item } from "@/lib/files/client";
@@ -23,7 +23,7 @@ async function setup() {
     const start=uploaded.length;
     const doc=await prepareVersion(new Blob([new Uint8Array(size)]),"notes.txt",fileId,version,[me]);
     const chunks=uploaded.slice(start);
-    const item:Item={...doc,wrapped:doc.access[0],ownerId:me.userId,ownerEmail:"",signPublicKey:"",
+    const item:Item={...doc,wrapped:doc.access[0],ownerId:me.userId,ownerEmail:"",encPublicKey:"",signPublicKey:"",
       members:[],changedAt:"",totalChunks:chunks.length};
     return {item,chunks};
   }

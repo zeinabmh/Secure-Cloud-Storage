@@ -6,11 +6,13 @@ import Link from "next/link";
 import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
-import { listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import VerifySignerDialog from "@/components/VerifySignerDialog";
+import { pinnedEmail } from "@/lib/crypto/contacts";
+import { IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
-type Entry=Row & {item:Item};
+type Entry=Row & {item:Item;labels?:Map<string,string>};
 const button="cursor-pointer rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface disabled:opacity-50 disabled:cursor-wait";
 function save(blob:Blob,name:string) {
   const url=URL.createObjectURL(blob);
@@ -29,6 +31,7 @@ export default function FilesPage() {
   const [rows,setRows]=useState<Entry[]>([]);
   const [busy,setBusy]=useState(true);
   const [message,setMessage]=useState("Checking files…");
+  const [verify,setVerify]=useState<Item|null>(null);
   const [sharing,setSharing]=useState<Item|null>(null);
 
   async function refresh(success="") {
@@ -38,19 +41,29 @@ export default function FilesPage() {
       const items=await listFiles();
       if(run!==epoch.current) return;
       const entries=items.map((item):Entry=>({id:item.fileId,item,name:"Encrypted file",
-        owner:item.ownerId===me.userId?"You":item.ownerEmail,size:item.size,
+        owner:item.ownerId===me.userId?"You":pinnedEmail(item.ownerId) ?? "Unknown signer",size:item.size,
         changed:item.changedAt,status:"Checking"}));
       setRows(entries);
       for(const row of entries) {
         if(run!==epoch.current) return;
+        let labels:Map<string,string>|undefined;
         let name="Encrypted file", status:Row["status"]="Blocked";
-        try { name=(await openFile(row.item)).filename; status="Verified"; } catch {}
+        try {
+          const trust=await signerStatus(row.item);
+          if(trust==="unverified") status="Signer not verified";
+          if(trust==="trusted" && !row.item.hashes) status="Download to verify";
+          if(trust==="trusted" && row.item.hashes) {
+            name=await listName(row.item);
+            if(row.item.ownerId===me.userId) labels=await revokeLabels(row.item);
+            status="Verified";
+          }
+        } catch(error) { status=error instanceof IntegrityError?"Blocked":"Unavailable"; }
         if(run!==epoch.current) return;
-        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status}:r));
+        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status,labels}:r));
       }
       setMessage(success);
-    } catch {
-      if(run===epoch.current) {setRows([]);setMessage("Could not load files. Refresh or sign in again.");}
+    } catch(error) {
+      if(run===epoch.current) {setRows([]);setMessage(errorText(error));}
     } finally {if(run===epoch.current) setBusy(false);}
   }
   useEffect(()=>{
@@ -65,9 +78,9 @@ export default function FilesPage() {
       await work();
       if(row) setMessage(success);
       else await refresh(success);
-    } catch {
-      if(row) setRows(old=>old.map(r=>r.id===row.id?{...r,status:"Blocked",name:"Encrypted file"}:r));
-      setMessage("Blocked. Nothing was downloaded. Refresh and try again.");
+    } catch(error) {
+      if(row && error instanceof IntegrityError) setRows(old=>old.map(r=>r.id===row.id?{...r,status:"Blocked",name:"Encrypted file"}:r));
+      setMessage(errorText(error));
     } finally {setBusy(false);}
   }
 
@@ -96,23 +109,31 @@ export default function FilesPage() {
     <FileTable rows={rows} actions={r=>{
       const row=r as Entry;
       const item=row.item;
-      if(row.status!=="Verified") return <span aria-label="Unavailable">—</span>;
+      if(row.status==="Signer not verified") return <button className={button} disabled={busy}
+        onClick={()=>setVerify(item)}>Compare fingerprint</button>;
+      if(row.status!=="Verified" && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
         <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
-          const {blob,filename}=await openFile(item);save(blob,filename);
+          const {blob,filename}=await openFile(item);
+          const labels=item.ownerId===getSession().userId?await revokeLabels(item):undefined;
+          save(blob,filename);
+          setRows(old=>old.map(r=>r.id===row.id?{...r,labels,name:filename,status:"Verified"}:r));
         },"Download ready.",row)}>Download</button>
-        {!!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
-        {item.members.filter(m=>m.userId!==item.ownerId).map(m=>
-          <button key={m.userId} className={button+" text-blocked"} disabled={busy} onClick={()=>{
-            if(window.confirm("Remove access for "+m.email+"? Previous downloads will remain readable.")){
-              void act("Creating a new encrypted version…",()=>revoke(item,m.userId),"Access removed.");
+        {row.status==="Verified" && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
+        {row.status==="Verified" && Array.from(row.labels??new Map<string,string>()).map(([userId,label])=>
+          <button key={userId} className={button+" text-blocked max-w-64 break-all"} disabled={busy} onClick={()=>{
+            if(window.confirm("Remove access for "+label+"? Previous downloads will remain readable.")){
+              void act("Creating a new encrypted version…",()=>revoke(item,userId),"Access removed.");
             }
-          }}>Revoke {m.email}</button>)}
+          }}>Revoke {label}</button>)}
       </div>;
     }}/>
-    {!busy && !rows.length && !message.startsWith("Could") && <div className="py-20 text-center">
+    {!busy && !rows.length && !message && <div className="py-20 text-center">
       <h2 className="text-xl font-semibold">No files yet</h2><p className="mt-2 text-text-muted">Upload a file or ask someone to share one with you.</p>
     </div>}
+    {verify && <VerifySignerDialog owner={{userId:verify.ownerId,email:verify.ownerEmail,
+      encPublicKey:verify.encPublicKey,signPublicKey:verify.signPublicKey}}
+      onClose={()=>setVerify(null)} onVerified={()=>{setVerify(null);setBusy(true);void refresh();}}/>}
     {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
       setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
     }}/>}

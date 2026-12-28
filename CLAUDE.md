@@ -34,7 +34,9 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 ## Data model (MongoDB)
 
 - `users`: email, salt, authKeyHash, encPublicKey, signPublicKey, encPrivateKey {iv, ct}, signPrivateKey {iv, ct}
-- `files`: ownerId, version, encName {iv, ct}, totalChunks, signature, access: [{ userId, wrappedKey, iv, ephPub }]
+- `files`: _id (fileId), ownerId, version, size in bytes, totalChunks, createdAt, changedAt, encName {iv, ct}, signature, hashes (ordered binary SHA-256 digests of each IV and tagged ciphertext), access [{userId, wrappedKey, iv, ephPub, encPublicKey, proof}]. The owner signs ["grant-v1", fileId, version, userId, base64(encPublicKey)] as UTF-8 JSON with Ed25519. Verify each grant before displaying revoke choices or rotating the key.
+- `pendingChunks`: ownerId, uploadId, fileId, version, index, iv, ct, expiresAt. Unique by owner, upload and index. DELETE cleans up only the caller's upload. TTL removes abandoned chunks after one hour.
+- `uploadLocks`: one serial counter per owner to serialize quota checks inside MongoDB transactions. Published data and temporary data each have a 128 MiB logical quota per owner, with a 4 KiB minimum charge per file or staged chunk. Up to 180 chunk POSTs per minute per owner use the rateLimits collection.
 - `chunks`: fileId, version, index, iv, ct (ciphertext with the 16-byte GCM tag appended)
 - Store all binary values as BinData/Buffer, not base64 strings.
 
@@ -47,6 +49,9 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 - Sign SHA-256 of all ciphertext chunk hashes + fileId + version + ownerId + encName, in a fixed canonical order.
 - Verify the signature and version before decrypting on download. Reject on any failure.
 - KEK and imported private keys are non-extractable `CryptoKey` objects, kept in memory only, cleared on logout.
+- `src/lib/files/client.ts` handles trust checks, preview, transfer, sharing and rotation. `src/lib/files/store.ts` handles server validation, quota, collections, publication and session enforcement.
+- GET /api/files returns both owner public keys. Require contactStatus trusted before reading a shared name or file. Use local keys for own files and pinned email for trusted contacts. Never trust a recipient label from the server.
+- Verify the signed hash list before showing a name. On download, rebuild the signed data from actual chunks. Older files without hashes require download to verify. A change of pinned keys blocks the file. Use VerifySignerDialog for an unknown signer.
 - Never log, persist in localStorage, or send keys, passwords or plaintext.
 - Return the same generic error for a wrong key and tampered data.
 - Never commit `.env` files or secrets.
@@ -76,11 +81,11 @@ a change in the other member's files, describe the change instead of making it.
 | Key pairs, locking private keys with the KEK                                        | Zee     | `src/lib/crypto/asymmetric.ts` (key generation part), `src/lib/crypto/keystore.ts`  |
 | File-key wrapping and unwrapping (ECIES)                                            | Zee     | `src/lib/crypto/wrap.ts`                                                            |
 | Register, login, logout, password change                                            | Zee     | `src/app/(auth)/`, `src/app/api/auth/`                                              |
-| Sharing + fingerprints                                                              | Zee     | `src/app/api/share/`, `src/app/api/users/`, share UI, `src/lib/crypto/fingerprint.ts`, `src/lib/crypto/share.ts`, `src/lib/crypto/contacts.ts` |
+| Sharing + fingerprints                                                              | Zee     | `src/app/api/users/`, share UI, `src/lib/crypto/fingerprint.ts`, `src/lib/crypto/share.ts`, `src/lib/crypto/contacts.ts` |
 | Chunked AES-GCM encryption + AAD                                                    | Partner | `src/lib/crypto/symmetric.ts`, `src/lib/crypto/aad.ts`                              |
 | Encrypted filenames                                                                 | Partner | `src/lib/crypto/symmetric.ts`                                                       |
 | Ed25519 signing and verification                                                    | Partner | `src/lib/crypto/signature.ts`                                                       |
-| Upload/download flow + versioning (rollback check)                                  | Partner | `src/app/api/files/`, `src/app/api/chunks/`, files UI                               |
+| Files API including PATCH sharing, transfer and rollback checks                                  | Partner | `src/lib/files/`, `src/app/api/files/`, `src/app/api/chunks/`, files UI                               |
 | Revocation (re-encrypt with a new file key)                                         | Partner | `src/app/api/revoke/`                                                              |
 | Attack tests                                                                        | Partner | `tests/attacks/`                                                                   |
 | Shared: UI shell and design tokens, API helpers, MongoDB schema, deployment, README | Both    | `src/app/layout.tsx`, `src/app/globals.css`, `src/lib/db.ts`, `README.md`           |
@@ -124,7 +129,7 @@ The partner's upload code generates the file key, calls `wrapFileKey` for the ow
 1. Key management and login (Zee): register, Argon2id + HKDF, key pairs, encrypted private keys, login, logout, `keystore.ts`, `wrap.ts` with unit tests
    1b. In parallel (Partner): `symmetric.ts`, `aad.ts`, `signature.ts` with unit tests, using mock keys
 2. Encrypted upload and download (Partner): chunking (1 MB), AES-GCM with AAD, encrypted filenames, Ed25519 signature, wrap file key via `wrapFileKey`, download with verify then decrypt
-3. Sharing (Zee): recipient public key, SHA-256 fingerprint display, wrap file key for recipient
+3. Sharing: Zee owns fingerprints, contact pinning, login key checks, recipient lookup, re-wrapping and the share dialog. Hanan owns PATCH /api/files and the files page integration.
 4. Revocation (Partner) and password change (Zee): re-encrypt with a new file key in a MongoDB transaction; password change re-encrypts only private keys
 5. Testing (both): each member's unit tests, Cypress flows, attack tests (tampering, rollback, key substitution, file swap, chunk reorder/drop, wrong password, access after revoke)
 

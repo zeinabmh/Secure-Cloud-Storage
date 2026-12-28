@@ -1,17 +1,18 @@
 import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
+import { contactStatus, pinnedEmail } from "@/lib/crypto/contacts";
 import { getSession } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
 import { rewrapForRecipient, type AccessEntry } from "@/lib/crypto/share";
-import { buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
+import { signedManifest, buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
 import { encryptFile, encryptName, decryptFile, decryptName, generateFileKey, type Encrypted } from "@/lib/crypto/symmetric";
 import type { ShareRecipient } from "@/components/ShareDialog";
 
 type Packed={iv:string;ct:string};
 export type Item={
-  fileId:string; version:number; ownerId:string; ownerEmail:string; signPublicKey:string;
-  size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
-  members:{userId:string;email:string;proof:string;encPublicKey:string}[];
+  fileId:string; version:number; ownerId:string; ownerEmail:string; encPublicKey:string; signPublicKey:string;
+  hashes?:string[]; size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
+  members:{userId:string;proof:string;encPublicKey:string}[];
   wrapped:{iv:string;wrappedKey:string;ephPub:string};
 };
 export type Recipient={userId:string;encPublicKey:CryptoKey};
@@ -30,16 +31,33 @@ async function encodeGrant(g:AccessEntry, publicKey:CryptoKey,fileId:string,vers
   return {userId:g.userId,proof,encPublicKey:raw,
     wrappedKey:encode(g.wrappedKey),iv:encode(g.iv),ephPub:encode(g.ephPub)};
 }
+export class IntegrityError extends Error {}
+class ServiceError extends Error {}
+export function errorText(error:unknown) {
+  if(error instanceof IntegrityError) return "Blocked. File verification failed.";
+  if(error instanceof ServiceError) return error.message;
+  return "Unable to complete this operation. Refresh and try again.";
+}
 async function request<T>(path:string, body?:unknown, method=body?"POST":"GET"):Promise<T> {
-  const res=await fetch("/api/"+path,{method,cache:"no-store",...(body?{
+  let res:Response;
+  try { res=await fetch("/api/"+path,{method,cache:"no-store",...(body?{
     headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
-  if(!res.ok) throw new Error("Blocked");
-  return res.json();
+  } catch { throw new ServiceError("Connection lost. Check your network and retry."); }
+  if(res.status===422) throw new IntegrityError();
+  if(!res.ok) {
+    const messages:Record<number,string>={
+      401:"Session expired. Sign in again.",403:"Access is no longer available. Refresh your files.",
+      409:method==="PATCH"?"Already shared or file changed. Refresh your files.":"Upload conflict. Refresh and retry.",
+      413:"Storage limit exceeded.",429:"Upload rate limit reached. Try again later."
+    };
+    throw new ServiceError(messages[res.status] ?? (res.status>=500?"Service unavailable. Try again later.":"Request failed. Refresh and retry."));
+  }
+  try {return await res.json();} catch {throw new ServiceError("Incomplete response. Please retry.");}
 }
 export const listFiles=()=>request<Item[]>("files");
 
 function check(ok:unknown):asserts ok {
-  if(!ok) throw new Error("Blocked");
+  if(!ok) throw new IntegrityError();
 }
 
 // Store a high-water mark and a digest only. Never persist keys or filenames.
@@ -53,27 +71,54 @@ export function remember(storage:Storage, user:string, fileId:string, version:nu
   storage.setItem(slot,JSON.stringify({version,signer}));
 }
 
-export async function openFile(item:Item) {
+export async function signerStatus(item:Item) {
+  if(item.ownerId===getSession().userId) return "trusted";
+  return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),signPublicKey:decode(item.signPublicKey)});
+}
+
+async function readFile(item:Item, preview:boolean) {
+  try { return await authenticate(item,preview); }
+  catch(error) {
+    if(error instanceof ServiceError || error instanceof IntegrityError) throw error;
+    if(error instanceof DOMException && ["OperationError","DataError","InvalidCharacterError"].includes(error.name))
+      throw new IntegrityError();
+    throw error;
+  }
+}
+async function authenticate(item:Item, preview:boolean) {
+  check(await signerStatus(item)==="trusted");
   const me=getSession();
   const {fileId,version,ownerId,totalChunks}=item;
   check(Number.isSafeInteger(version) && version>0 && Number.isSafeInteger(item.size) && item.size>=0);
   check(totalChunks===Math.max(1,Math.ceil(item.size/1048576)));
   const key=await unwrapFileKey(wrapped(item),me.encPrivateKey,me.encPublicKey,{fileId,version,userId:me.userId});
   const chunks:Encrypted[]=[];
-  for(let index=0;index<totalChunks;index++) {
+  const hashes=preview ? item.hashes : undefined;
+  if(preview) check(hashes && hashes.length===totalChunks);
+  for(let index=0;!preview && index<totalChunks;index++) {
     const query=new URLSearchParams({fileId,version:String(version),index:String(index)});
     chunks.push(unpack(await request<Packed>("chunks?"+query)));
   }
   const name=unpack(item.encName);
-  const data=await buildSignedData(chunks,fileId,version,ownerId,name);
+  const data=await (hashes ? signedManifest(hashes,fileId,version,ownerId,name) : buildSignedData(chunks,fileId,version,ownerId,name));
   const signer=ownerId===me.userId ? me.signPublicKey : await importPublicKeyRaw(decode(item.signPublicKey),"Ed25519");
   check(await verifyFile(signer,decode(item.signature),data));
   const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(signer))));
   remember(localStorage,me.userId,fileId,version,digest);
-  const blob=await decryptFile(key,chunks,fileId,version);
-  check(blob.size===item.size && getSession()===me);
+  const blob=preview ? null : await decryptFile(key,chunks,fileId,version);
+  if(blob) check(blob.size===item.size);
   const filename=await decryptName(key,name,fileId,version);
-  check(getSession()===me);
+  if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
+  return {blob,filename};
+}
+
+export async function listName(item:Item) {
+  return (await readFile(item,true)).filename;
+}
+
+export async function openFile(item:Item) {
+  const {blob,filename}=await readFile(item,false);
+  check(blob);
   return {blob,filename};
 }
 
@@ -89,20 +134,52 @@ export async function prepareVersion(blob:Blob, filename:string, fileId:string, 
     return encodeGrant({userId,...grant},encPublicKey,fileId,version);
   }));
   const uploadId=crypto.randomUUID();
+  try {
   for (const [index,chunk] of chunks.entries()) {
-    check(getSession()===me);
+    if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
     await request("chunks",{fileId,version,uploadId,index,...pack(chunk)});
   }
   return {fileId,version,uploadId,size:blob.size,access,encName:pack(name),signature};
+  } catch(error) {
+    await discard(uploadId);
+    throw error;
+  }
+}
+
+async function discard(uploadId:string) {
+  // The TTL index handles offline browsers and interrupted cleanup.
+  await request("chunks",{uploadId},"DELETE").catch(()=>undefined);
+}
+
+async function commitUpload(path:string,doc:{uploadId:string}) {
+  try {await request(path,doc);}
+  catch(error) {await discard(doc.uploadId);throw error;}
 }
 
 export async function upload(file:File) {
   const me=getSession();
   const doc=await prepareVersion(file,file.name,crypto.randomUUID(),1,[me]);
-  await request("files",doc);
+  await commitUpload("files",doc);
+}
+
+export async function revokeLabels(item:Item) {
+  const me=getSession();
+  check(me.userId===item.ownerId);
+  const labels=new Map<string,string>();
+  for(const member of item.members) {
+    if(member.userId===me.userId) continue;
+    const {userId,encPublicKey,proof}=member;
+    check(!labels.has(userId));
+    check(await verifyFile(me.signPublicKey,decode(proof),approval(item.fileId,item.version,userId,encPublicKey)));
+    const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",decode(encPublicKey)));
+    const hex=Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("");
+    labels.set(userId,pinnedEmail(userId) ?? "Encryption key SHA-256 "+hex);
+  }
+  return labels;
 }
 
 export async function revoke(item:Item,removed:string) {
+  await revokeLabels(item);
   const me=getSession();
   check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
   const {blob,filename}=await openFile(item);
@@ -115,7 +192,8 @@ export async function revoke(item:Item,removed:string) {
     recipients.push({userId:m.userId,encPublicKey:await importPublicKeyRaw(decode(m.encPublicKey),"X25519")});
   }
   const doc=await prepareVersion(blob,filename,item.fileId,item.version+1,recipients);
-  await request("revoke",{...doc,removed});
+  const replacement={...doc,removed};
+  await commitUpload("revoke",replacement);
   const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(me.signPublicKey))));
   remember(localStorage,me.userId,item.fileId,doc.version,digest);
 }

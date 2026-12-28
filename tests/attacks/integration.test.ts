@@ -1,9 +1,11 @@
-﻿import { it, vi, expect } from "vitest";
+import { it, vi, expect } from "vitest";
 import { MongoClient } from "mongodb";
 import { generateUserKeyPairs, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { clearSession, setSession, getSession } from "@/lib/crypto/keystore";
 import { listFiles, upload, openFile, revoke, share } from "@/lib/files/client";
 import { decodeB64 } from "@/lib/auth/browserBinary";
+import { pinContact } from "@/lib/crypto/contacts";
+import { fingerprint } from "@/lib/crypto/fingerprint";
 import { unwrapFileKey } from "@/lib/crypto/wrap";
 
 async function account() {
@@ -33,7 +35,7 @@ it.skipIf(process.env.RUN_FILE_DB!=="1")("publishes, shares, rotates and denies 
     const rotation=await import("@/app/api/revoke/route");
     const handlers:Record<string,(r:Request)=>Promise<Response>>={
       "GET /api/files":files.GET,"POST /api/files":files.POST,"PATCH /api/files":files.PATCH,
-      "POST /api/chunks":chunks.POST,"GET /api/chunks":chunks.GET,"POST /api/revoke":rotation.POST,
+      "DELETE /api/chunks":chunks.DELETE,"POST /api/chunks":chunks.POST,"GET /api/chunks":chunks.GET,"POST /api/revoke":rotation.POST,
     };
     vi.stubGlobal("fetch",async(path:string,options:RequestInit)=>{
       const req=new Request("http://localhost"+path,options);
@@ -59,11 +61,15 @@ it.skipIf(process.env.RUN_FILE_DB!=="1")("publishes, shares, rotates and denies 
     await share(original,friend);
     await share(original,other);
     setSession(friend);
+    const pinOwner=async()=>pinContact({userId:owner.userId,email:owner.email,
+      fingerprint:await fingerprint(await exportPublicKeyRaw(owner.encPublicKey),await exportPublicKeyRaw(owner.signPublicKey))});
+    await pinOwner();
     const [before]=await listFiles();
     expect(await (await openFile(before)).blob.text()).toBe(text);
     setSession(owner);
     const [shared]=await listFiles();
     await expect(revoke({...shared,members:shared.members.filter(m=>m.userId!==other.userId)},friend.userId)).rejects.toThrow();
+    expect(await collection("pendingChunks").countDocuments()).toBe(0);
     expect((await listFiles())[0].version).toBe(1);
     await revoke(shared,friend.userId);
     const [after]=await listFiles();
@@ -77,6 +83,7 @@ it.skipIf(process.env.RUN_FILE_DB!=="1")("publishes, shares, rotates and denies 
     await expect(unwrapFileKey({iv:decodeB64(grant.iv),wrappedKey:decodeB64(grant.wrappedKey),ephPub:decodeB64(grant.ephPub)},
       friend.encPrivateKey,friend.encPublicKey,{fileId:before.fileId,version:2,userId:friend.userId})).rejects.toThrow();
     setSession(other);
+    await pinOwner();
     expect(await (await openFile((await listFiles())[0])).blob.text()).toBe(text);
   } finally {
     clearSession();
