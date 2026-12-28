@@ -1,4 +1,5 @@
 import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
+import { contactStatus } from "@/lib/crypto/contacts";
 import { getSession } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
@@ -9,7 +10,7 @@ import type { ShareRecipient } from "@/components/ShareDialog";
 
 type Packed={iv:string;ct:string};
 export type Item={
-  fileId:string; version:number; ownerId:string; ownerEmail:string; signPublicKey:string;
+  fileId:string; version:number; ownerId:string; ownerEmail:string; encPublicKey:string; signPublicKey:string;
   size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
   members:{userId:string;email:string;proof:string;encPublicKey:string}[];
   wrapped:{iv:string;wrappedKey:string;ephPub:string};
@@ -53,7 +54,13 @@ export function remember(storage:Storage, user:string, fileId:string, version:nu
   storage.setItem(slot,JSON.stringify({version,signer}));
 }
 
+export async function signerStatus(item:Item) {
+  if(item.ownerId===getSession().userId) return "trusted";
+  return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),signPublicKey:decode(item.signPublicKey)});
+}
+
 export async function openFile(item:Item) {
+  check(await signerStatus(item)==="trusted");
   const me=getSession();
   const {fileId,version,ownerId,totalChunks}=item;
   check(Number.isSafeInteger(version) && version>0 && Number.isSafeInteger(item.size) && item.size>=0);

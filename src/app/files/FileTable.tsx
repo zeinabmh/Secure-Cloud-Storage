@@ -1,8 +1,8 @@
-﻿import type { ReactNode } from "react";
+import type { ReactNode } from "react";
 
 export type Row = {
   id: string; name: string; owner: string; size: number; changed: string;
-  status: "Checking" | "Verified" | "Blocked";
+  status: "Checking" | "Verified" | "Blocked" | "Signer not verified";
 };
 
 function sizeLabel(n: number) {
@@ -35,7 +35,7 @@ export default function FileTable({ rows, actions }: {
         <td className="pr-5 font-semibold whitespace-nowrap">
           {row.status === "Verified" ? <span className="text-verified">✓ Verified</span>
             : row.status === "Blocked" ? <span className="text-blocked">⚠ Blocked</span>
-            : <span className="text-text-muted">Checking…</span>}
+            : <span className="text-text-muted">{row.status}</span>}
         </td>
         <td>{actions(row)}</td>
       </tr>)}</tbody>

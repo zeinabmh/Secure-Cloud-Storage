@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
-import { listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import VerifySignerDialog from "@/components/VerifySignerDialog";
+import { pinnedEmail } from "@/lib/crypto/contacts";
+import { signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
@@ -29,6 +31,7 @@ export default function FilesPage() {
   const [rows,setRows]=useState<Entry[]>([]);
   const [busy,setBusy]=useState(true);
   const [message,setMessage]=useState("Checking files…");
+  const [verify,setVerify]=useState<Item|null>(null);
   const [sharing,setSharing]=useState<Item|null>(null);
 
   async function refresh(success="") {
@@ -38,13 +41,20 @@ export default function FilesPage() {
       const items=await listFiles();
       if(run!==epoch.current) return;
       const entries=items.map((item):Entry=>({id:item.fileId,item,name:"Encrypted file",
-        owner:item.ownerId===me.userId?"You":item.ownerEmail,size:item.size,
+        owner:item.ownerId===me.userId?"You":pinnedEmail(item.ownerId) ?? "Unknown signer",size:item.size,
         changed:item.changedAt,status:"Checking"}));
       setRows(entries);
       for(const row of entries) {
         if(run!==epoch.current) return;
         let name="Encrypted file", status:Row["status"]="Blocked";
-        try { name=(await openFile(row.item)).filename; status="Verified"; } catch {}
+        try {
+          const trust=await signerStatus(row.item);
+          if(trust==="unverified") status="Signer not verified";
+          if(trust==="trusted") {
+            name=(await openFile(row.item)).filename;
+            status="Verified";
+          }
+        } catch { status="Blocked"; }
         if(run!==epoch.current) return;
         setRows(old=>old.map(r=>r.id===row.id?{...r,name,status}:r));
       }
@@ -96,6 +106,8 @@ export default function FilesPage() {
     <FileTable rows={rows} actions={r=>{
       const row=r as Entry;
       const item=row.item;
+      if(row.status==="Signer not verified") return <button className={button} disabled={busy}
+        onClick={()=>setVerify(item)}>Compare fingerprint</button>;
       if(row.status!=="Verified") return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
         <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
@@ -113,6 +125,9 @@ export default function FilesPage() {
     {!busy && !rows.length && !message.startsWith("Could") && <div className="py-20 text-center">
       <h2 className="text-xl font-semibold">No files yet</h2><p className="mt-2 text-text-muted">Upload a file or ask someone to share one with you.</p>
     </div>}
+    {verify && <VerifySignerDialog owner={{userId:verify.ownerId,email:verify.ownerEmail,
+      encPublicKey:verify.encPublicKey,signPublicKey:verify.signPublicKey}}
+      onClose={()=>setVerify(null)} onVerified={()=>{setVerify(null);setBusy(true);void refresh();}}/>}
     {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
       setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
     }}/>}
