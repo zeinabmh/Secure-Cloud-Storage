@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { generateUserKeyPairs } from "../../src/lib/crypto/asymmetric";
 import { deriveKeys, generateSalt } from "../../src/lib/crypto/kdf";
-import { lockPrivateKey, relockPrivateKey, unlockPrivateKey } from "../../src/lib/crypto/keystore";
+import {
+  assertKeyPairsMatch,
+  lockPrivateKey,
+  relockPrivateKey,
+  unlockPrivateKey,
+} from "../../src/lib/crypto/keystore";
 
 // A fresh kek derived the "real" way (through Argon2id + HKDF), rather than
 // a fake/random AES key — exercises the actual lock/unlock path end to end.
@@ -189,5 +194,30 @@ describe("relockPrivateKey", () => {
     expect(a.iv).not.toEqual(b.iv);
     expect(locked).toEqual(before);
     expect(a.ct.length).toBe(locked.ct.length); // the server relies on this
+  });
+});
+
+describe("assertKeyPairsMatch", () => {
+  async function makeKeys() {
+    const { encKeyPair, signKeyPair } = await generateUserKeyPairs();
+    return {
+      encPrivateKey: encKeyPair.privateKey,
+      encPublicKey: encKeyPair.publicKey,
+      signPrivateKey: signKeyPair.privateKey,
+      signPublicKey: signKeyPair.publicKey,
+    };
+  }
+
+  it("accepts matching key pairs", async () => {
+    await expect(assertKeyPairsMatch(await makeKeys())).resolves.toBeUndefined();
+  });
+
+  // Simulates a malicious server sending someone else's public key at login.
+  it.each(["encPublicKey", "signPublicKey"] as const)("rejects a substituted %s", async (field) => {
+    const mine = await makeKeys();
+    const other = await makeKeys();
+    await expect(assertKeyPairsMatch({ ...mine, [field]: other[field] })).rejects.toThrow(
+      "Key pair mismatch",
+    );
   });
 });

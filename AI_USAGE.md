@@ -194,3 +194,56 @@ accounts (deleted afterwards). No Partner files were touched.
   other is sent to login when it next loads a protected page.
 - Once sharing and upload exist, check that files uploaded before a password
   change still open after it.
+
+## Stage 3 prep (Zee) — fingerprints, re-wrapping, user lookup, share dialog
+
+**What AI helped with:** Planned and built the parts of sharing that don't need
+Partner's `files` collection, with unit tests and an end-to-end check in Chrome
+using throwaway accounts (deleted afterwards). While planning, AI also found
+that login never checked the user's own public keys, and fixed it. No Partner
+files were touched. Nothing changes real file access yet.
+
+**Files touched:**
+- `src/lib/crypto/fingerprint.ts` (was a placeholder), `share.ts` (new)
+- `src/lib/crypto/keystore.ts` (added `assertKeyPairsMatch`), `src/app/(auth)/login/page.tsx` (calls it)
+- `src/lib/crypto/wrap.ts` (optional `extractable` option on `unwrapFileKey`, off by default)
+- `src/app/api/users/lookup/route.ts` (new), `src/lib/auth/rateLimit.ts` (`recordEvent` now returns the count)
+- `src/app/(account)/settings/security/page.tsx`, `src/components/ShareDialog.tsx`, `Fingerprint.tsx` (new)
+- `tests/crypto/fingerprint.test.ts`, `share.test.ts` (new), `keystore.test.ts`, `wrap.test.ts`
+- `CLAUDE.md` (`iv` in access entries, the new option, new files), this file
+
+**Security decisions to be able to explain:**
+- **The fingerprint covers both public keys.** Swapping the X25519 key would
+  expose shared files; swapping the Ed25519 key would make forged signatures
+  look valid. 128 bits is enough because an attacker must match one specific
+  existing fingerprint (about 2^128 work).
+- **Login checks that the public keys match the private keys.** They come from
+  the server, so a malicious one could show Alice and Bob the same fake key:
+  the fingerprints would match and the server could read the shared files.
+- **The file key is extractable only inside `rewrapForRecipient`.** Wrapping
+  needs the raw bytes. That key is never returned, and downloads still get a
+  non-extractable one.
+- **The recipient's ID, file ID and version are in the AAD**, so an entry can't
+  be moved to another user, file or version.
+- **The dialog hands over the exact keys that were compared.** Looking the user
+  up again would let the server swap them after the comparison.
+
+**Known limitations:**
+- **Signed-in users can check whether an email has an account** through the
+  lookup. The limit of 20 lookups per 15 minutes slows this down, but someone
+  with several accounts gets several limits.
+- The checkbox can't prove that people really compared, and confirmed
+  fingerprints aren't remembered, so they compare again for each share.
+- The server also delivers the app's JavaScript, so a server that sends
+  malicious code could bypass all of this. This is true of any web app that
+  encrypts in the browser.
+- Only the recipient's keys are checked so far. The recipient checking the
+  owner's signing key comes with the real sharing flow.
+
+**What to verify:**
+- **Tell Partner:** access entries must store `iv` next to `wrappedKey` and
+  `ephPub`, and download code must not pass `extractable: true`.
+- When connecting `ShareDialog`, use the keys passed to `onConfirm` and don't
+  look the user up again.
+- With two accounts, check that the fingerprint in the dialog is the same as
+  the one on the other user's Settings > Security page.

@@ -12,15 +12,19 @@ import { getRateLimitsCollection } from "./db";
  * count, they don't push expiresAt out further. A Mongo TTL index deletes
  * the bucket document once expiresAt passes, which is what resets the
  * window — there's no separate cleanup job.
+ *
+ * Returns the count including this event. Increment and read are one atomic
+ * operation, so parallel requests each get a different number.
  */
-export async function recordEvent(bucketKey: string, windowMinutes: number): Promise<void> {
+export async function recordEvent(bucketKey: string, windowMinutes: number): Promise<number> {
   const rateLimits = await getRateLimitsCollection();
   const expiresAt = new Date(Date.now() + windowMinutes * 60_000);
-  await rateLimits.updateOne(
+  const doc = await rateLimits.findOneAndUpdate(
     { _id: bucketKey },
     { $inc: { count: 1 }, $setOnInsert: { expiresAt } },
-    { upsert: true },
+    { upsert: true, returnDocument: "after" },
   );
+  return doc?.count ?? 1;
 }
 
 export async function isRateLimited(bucketKey: string, limit: number): Promise<boolean> {

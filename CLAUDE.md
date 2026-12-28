@@ -25,6 +25,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
   - `signature.ts`: Ed25519 sign and verify of the canonical file data
   - `fingerprint.ts`: SHA-256 public-key fingerprints for display
   - `wrap.ts`: ECIES file-key wrapping: ephemeral X25519 key pair, ECDH, HKDF (info "file-key-wrap-v1", salt = ephemeral public key + recipient public key), AES-GCM
+  - `share.ts`: re-wraps a file key for a recipient (unwrap with own keys, wrap with theirs)
   - `aad.ts`: one helper that builds AAD bytes, used by both encrypt and decrypt
 - `src/app/api/` holds server routes: auth, files, chunks, share, revoke. They never decrypt anything.
 - Server checks login by comparing SHA-256(authKey) with the stored hash.
@@ -32,7 +33,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 ## Data model (MongoDB)
 
 - `users`: email, salt, authKeyHash, encPublicKey, signPublicKey, encPrivateKey {iv, ct}, signPrivateKey {iv, ct}
-- `files`: ownerId, version, encName {iv, ct}, totalChunks, signature, access: [{ userId, wrappedKey, ephPub }]
+- `files`: ownerId, version, encName {iv, ct}, totalChunks, signature, access: [{ userId, wrappedKey, iv, ephPub }]
 - `chunks`: fileId, version, index, iv, ct (ciphertext with the 16-byte GCM tag appended)
 - Store all binary values as BinData/Buffer, not base64 strings.
 
@@ -74,7 +75,7 @@ a change in the other member's files, describe the change instead of making it.
 | Key pairs, locking private keys with the KEK                                        | Zee     | `src/lib/crypto/asymmetric.ts` (key generation part), `src/lib/crypto/keystore.ts`  |
 | File-key wrapping and unwrapping (ECIES)                                            | Zee     | `src/lib/crypto/wrap.ts`                                                            |
 | Register, login, logout, password change                                            | Zee     | `src/app/(auth)/`, `src/app/api/auth/`                                              |
-| Sharing + fingerprints                                                              | Zee     | `src/app/api/share/`, share UI, `src/lib/crypto/fingerprint.ts`                     |
+| Sharing + fingerprints                                                              | Zee     | `src/app/api/share/`, `src/app/api/users/`, share UI, `src/lib/crypto/fingerprint.ts`, `src/lib/crypto/share.ts`                     |
 | Chunked AES-GCM encryption + AAD                                                    | Partner | `src/lib/crypto/symmetric.ts`, `src/lib/crypto/aad.ts`                              |
 | Encrypted filenames                                                                 | Partner | `src/lib/crypto/symmetric.ts`                                                       |
 | Ed25519 signing and verification                                                    | Partner | `src/lib/crypto/signature.ts`                                                       |
@@ -103,7 +104,9 @@ wrapFileKey(fileKey: CryptoKey, recipientPublicKey: CryptoKey, context: { fileId
 // way to recover a public key from a private X25519 CryptoKey, and the HKDF
 // salt (ephemeral public key + recipient public key) needs it to reconstruct
 // the same wrapping key the wrap side derived.
-unwrapFileKey(wrapped: { wrappedKey, iv, ephPub }, myPrivateKey: CryptoKey, myPublicKey: CryptoKey, context: { fileId, version, userId })
+// The result is non-extractable by default. Only share.ts passes `{ extractable: true }`,
+// because re-wrapping needs the raw bytes. Downloads must keep the default.
+unwrapFileKey(wrapped: { wrappedKey, iv, ephPub }, myPrivateKey: CryptoKey, myPublicKey: CryptoKey, context: { fileId, version, userId }, options?: { extractable?: boolean })
   → Promise<CryptoKey>   // AES-GCM, usages ['encrypt', 'decrypt']
 
 // src/lib/crypto/keystore.ts  (owner: Zee)

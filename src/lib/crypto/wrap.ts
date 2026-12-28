@@ -137,12 +137,17 @@ export async function wrapFileKey(
  * mismatched myPublicKey, or a changed context (fileId/version/userId) all
  * fail at the AES-GCM authentication tag check, the same way every other
  * tamper-detection in this codebase does.
+ *
+ * The result is non-extractable unless `extractable: true` is passed. Only
+ * share.ts should do that: wrapping the key for another user needs its raw
+ * bytes. Downloads must keep the default.
  */
 export async function unwrapFileKey(
   wrapped: WrappedFileKey,
   myPrivateKey: CryptoKey,
   myPublicKey: CryptoKey,
   context: WrapContext,
+  { extractable = false }: { extractable?: boolean } = {},
 ): Promise<CryptoKey> {
   const ephemeralPublicKey = await crypto.subtle.importKey(
     "raw",
@@ -175,7 +180,10 @@ export async function unwrapFileKey(
     wrapped.wrappedKey,
   );
 
-  // Imported non-extractable: once unwrapped, the file key can be used to
+  // Non-extractable by default: once unwrapped, the file key can be used to
   // decrypt the file's chunks, but never re-exported as raw bytes.
-  return crypto.subtle.importKey("raw", fileKeyRaw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  return crypto.subtle.importKey("raw", fileKeyRaw, "AES-GCM", extractable, [
+    "encrypt",
+    "decrypt",
+  ]);
 }

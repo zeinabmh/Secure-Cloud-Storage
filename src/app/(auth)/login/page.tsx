@@ -7,7 +7,7 @@ import AuthBrandPanel from "@/components/AuthBrandPanel";
 import PasswordInput from "@/components/PasswordInput";
 import { deriveKeys } from "@/lib/crypto/kdf";
 import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
-import { setSession, unlockPrivateKey } from "@/lib/crypto/keystore";
+import { assertKeyPairsMatch, setSession, unlockPrivateKey } from "@/lib/crypto/keystore";
 import { decodeB64, encodeB64 } from "@/lib/auth/browserBinary";
 import { sanitizeReturnTo } from "@/lib/auth/returnTo";
 
@@ -108,13 +108,16 @@ function LoginForm() {
         ["sign"],
       );
 
-      setSession({
+      const session = {
         userId: data.userId,
         encPrivateKey,
         signPrivateKey,
         encPublicKey,
         signPublicKey,
-      });
+      };
+      // The server could have sent public keys that aren't ours.
+      await assertKeyPairsMatch(session);
+      setSession(session);
 
       router.push(returnTo);
     } catch {
