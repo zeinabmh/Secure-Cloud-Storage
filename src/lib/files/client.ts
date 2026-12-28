@@ -134,17 +134,32 @@ export async function prepareVersion(blob:Blob, filename:string, fileId:string, 
     return encodeGrant({userId,...grant},encPublicKey,fileId,version);
   }));
   const uploadId=crypto.randomUUID();
+  try {
   for (const [index,chunk] of chunks.entries()) {
     if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
     await request("chunks",{fileId,version,uploadId,index,...pack(chunk)});
   }
   return {fileId,version,uploadId,size:blob.size,access,encName:pack(name),signature};
+  } catch(error) {
+    await discard(uploadId);
+    throw error;
+  }
+}
+
+async function discard(uploadId:string) {
+  // The TTL index handles offline browsers and interrupted cleanup.
+  await request("chunks",{uploadId},"DELETE").catch(()=>undefined);
+}
+
+async function commitUpload(path:string,doc:{uploadId:string}) {
+  try {await request(path,doc);}
+  catch(error) {await discard(doc.uploadId);throw error;}
 }
 
 export async function upload(file:File) {
   const me=getSession();
   const doc=await prepareVersion(file,file.name,crypto.randomUUID(),1,[me]);
-  await request("files",doc);
+  await commitUpload("files",doc);
 }
 
 export async function revokeLabels(item:Item) {
@@ -177,7 +192,8 @@ export async function revoke(item:Item,removed:string) {
     recipients.push({userId:m.userId,encPublicKey:await importPublicKeyRaw(decode(m.encPublicKey),"X25519")});
   }
   const doc=await prepareVersion(blob,filename,item.fileId,item.version+1,recipients);
-  await request("revoke",{...doc,removed});
+  const replacement={...doc,removed};
+  await commitUpload("revoke",replacement);
   const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(me.signPublicKey))));
   remember(localStorage,me.userId,item.fileId,doc.version,digest);
 }

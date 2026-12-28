@@ -12,6 +12,11 @@ export type RecordDoc = {
 };
 type Chunk = Part & {fileId: string; version: number; index: number; uploadId?: string; ownerId?: string; expiresAt?: Date};
 export const MB = 1048576;
+export const QUOTA = 128 * MB;
+export class StorageLimit extends Error {}
+export function enforceQuota(used:number, additional:number) {
+  if(used + Math.max(4096, additional)>QUOTA) throw new StorageLimit();
+}
 export class InvalidRequest extends Error {}
 export function check(ok: unknown): asserts ok {
   if (!ok) throw new InvalidRequest();
@@ -51,11 +56,12 @@ async function collections() {
   const pending = db.collection<Chunk>("pendingChunks");
   await Promise.all([
     files.createIndex({"access.userId":1}),
+    files.createIndex({ownerId:1}),
     chunks.createIndex({fileId:1,version:1,index:1},{unique:true}),
     pending.createIndex({ownerId:1,uploadId:1,index:1},{unique:true}),
     pending.createIndex({expiresAt:1},{expireAfterSeconds:0}),
   ]);
-  return {client,files,chunks,pending,users:db.collection<UserDoc>("users")};
+  return {client,files,chunks,pending,locks:db.collection<{_id:string;serial:number}>("uploadLocks"),users:db.collection<UserDoc>("users")};
 }
 export type Store = Awaited<ReturnType<typeof collections>>;
 let ready: Promise<Store> | undefined;
@@ -71,6 +77,7 @@ export function route(run: (req: Request, user: string, db: Store) => Promise<Re
       ready ??= collections().catch(e=>{ready=undefined; throw e;});
       return await run(req,session.userId,await ready);
     } catch (error) {
+      if(error instanceof StorageLimit) return json({error:"Storage limit"},413);
       if(error instanceof InvalidRequest || error instanceof SyntaxError)
         return json({error:"Invalid request"},400);
       if(error instanceof Error && "code" in error && error.code===11000)
@@ -93,14 +100,29 @@ export function metadata(p: Record<string,unknown>, ownerId: string): RecordDoc 
     signature:bytes(p.signature,64),createdAt:new Date(),changedAt:new Date()};
 }
 
+// Serialize quota decisions for a user, including concurrent browser tabs.
+// Separate staging space allows a full account to rotate an existing file.
+export async function reserve(db:Store, ownerId:string, size:number, staging:boolean, session:ClientSession) {
+  await db.locks.updateOne({_id:ownerId},{$inc:{serial:1}},{upsert:true,session});
+  const source=staging?db.pending:db.files;
+  const amount=staging?{$subtract:[{$binarySize:"$ct"},16]}:"$size";
+  const totals=await source.aggregate<{used:number}>([
+    {$match:{ownerId}},
+    {$group:{_id:null,used:{$sum:{$max:[4096,amount]}}}},
+  ],{session}).next();
+  enforceQuota(totals?.used??0,size);
+}
+
 // Only a complete, consecutive set of staged chunks may become visible.
 export async function publish(db: Store, doc: RecordDoc, uploadId: string, session: ClientSession) {
   const {ownerId,version,_id:fileId,totalChunks,size}=doc;
+  if(version===1) await reserve(db,ownerId,size,false,session);
   const filter={ownerId,version,fileId,uploadId};
   doc.hashes=[];
   let index=0;
   const cursor=db.pending.find(filter,{session}).sort({index:1}).batchSize(2);
   for await (const chunk of cursor) {
+    check(chunk.expiresAt && chunk.expiresAt>new Date());
     check(chunk.index===index && index<totalChunks);
     const expected=index===totalChunks-1 ? size-index*MB : MB;
     check(chunk.ct.length===expected+16);

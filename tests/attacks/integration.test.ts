@@ -35,7 +35,7 @@ it.skipIf(process.env.RUN_FILE_DB!=="1")("publishes, shares, rotates and denies 
     const rotation=await import("@/app/api/revoke/route");
     const handlers:Record<string,(r:Request)=>Promise<Response>>={
       "GET /api/files":files.GET,"POST /api/files":files.POST,"PATCH /api/files":files.PATCH,
-      "POST /api/chunks":chunks.POST,"GET /api/chunks":chunks.GET,"POST /api/revoke":rotation.POST,
+      "DELETE /api/chunks":chunks.DELETE,"POST /api/chunks":chunks.POST,"GET /api/chunks":chunks.GET,"POST /api/revoke":rotation.POST,
     };
     vi.stubGlobal("fetch",async(path:string,options:RequestInit)=>{
       const req=new Request("http://localhost"+path,options);
@@ -69,6 +69,7 @@ it.skipIf(process.env.RUN_FILE_DB!=="1")("publishes, shares, rotates and denies 
     setSession(owner);
     const [shared]=await listFiles();
     await expect(revoke({...shared,members:shared.members.filter(m=>m.userId!==other.userId)},friend.userId)).rejects.toThrow();
+    expect(await collection("pendingChunks").countDocuments()).toBe(0);
     expect((await listFiles())[0].version).toBe(1);
     await revoke(shared,friend.userId);
     const [after]=await listFiles();
