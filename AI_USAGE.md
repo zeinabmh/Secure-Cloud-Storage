@@ -278,3 +278,47 @@ Codex helped with tests/attacks/files.test.ts and integration.test.ts. Ran the 7
 ## Hanan - docs(files): explain the design, validation and demonstration
 Codex helped with the README and docs/file-protection.md using the observed test results. Review the draft before including it in the joint report.
 
+## Stage 3 (Zee) — remembering verified contacts
+
+**What AI helped with:** Reviewed the merged file code and found that a shared
+file's signing key was simply trusted from the server, so "Verified" didn't
+prove who signed it. Then planned and built Zee's half of the fix, with unit
+tests and a check in Chrome using throwaway accounts (deleted afterwards). No
+Partner files were touched. **The files page doesn't use this yet**, so the
+problem stays open until Partner connects it.
+
+**Files touched:**
+- `src/lib/crypto/contacts.ts`, `src/components/VerifySignerDialog.tsx`, `FingerprintCheck.tsx` (new)
+- `src/components/ShareDialog.tsx` (pins the recipient; refuses a changed key)
+- `tests/crypto/contacts.test.ts` (new), `CLAUDE.md`, this file
+
+**Security decisions to be able to explain:**
+- **Pin per person, not per file.** A pin per file accepts any key for every
+  new file, so a malicious server only has to create a new one.
+- **Pin only after a comparison outside the app.** Saving the first key seen
+  would trust the server at exactly the moment it matters.
+- **Pins are in `localStorage`, not on the server.** They aren't secret (a
+  fingerprint is a hash of public keys), and the server is who they protect
+  against, so it must not be able to replace them.
+- **A missing, damaged or unreadable pin means "unverified".** Losing data
+  costs another comparison, never false trust.
+- **A changed key can't be accepted.** Keys never change in this app, not even
+  with the password, so a different key is always suspicious.
+- **The compared email is stored too.** Otherwise the server could show a file
+  from one pinned contact under another contact's email.
+
+**Known limitations:**
+- Pins stay in one browser. On a new device, or after clearing browser data,
+  every contact must be compared again, and a key that changed in the meantime
+  looks like a new contact.
+- If the server invents a new user ID with Alice's email, it shows as
+  unverified, not changed. Only a real comparison catches it.
+- Contacts' emails stay in the browser after sign-out.
+- Malicious code on the page, or someone using the computer, could edit pins.
+  The server delivers that code.
+- The checkbox can't prove that people really compared.
+
+**What to verify:**
+- After Partner connects it: a file from an unpinned owner shows "Signer not
+  verified", and shows "Verified" only after comparing fingerprints.
+- Changing a pinned owner's public key in the database shows the file as Blocked.
