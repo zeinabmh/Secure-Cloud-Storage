@@ -253,30 +253,42 @@ Codex helped implement and explain src/lib/crypto/symmetric.ts and
 src/lib/crypto/aad.ts and write tests/crypto/symmetric.test.ts.
 All 58 tests passed locally. Review the AAD order and final-chunk flag,
 and verify during upload integration that each version gets a new key
-and that the same key is wrapped for recipients. Signatures are pending.
+and that the same key is wrapped for recipients. The subsequent signature entry covers signing.
 
 ## Hanan - feat(crypto): sign encrypted file versions and authenticate chunks
 Codex helped with signature.ts and signature.test.ts. Verified Ed25519 signatures and rejection of altered metadata in Vitest.
+
+What to verify: Compare the exact UTF-8 array order in signature.ts with the ordered chunk digests. Confirm changing the version or owner invalidates the signature.
 
 
 ## Hanan - feat(files): add responsive verification table
 Codex helped with src/app/files/FileTable.tsx. Compared the five metadata columns and status colors with the supplied mockup. Check interaction in the integrated page.
 
+What to verify: Use keyboard navigation and a narrow window. Confirm that unknown signers expose no filename and that a changed key disables download.
+
 
 ## Hanan - feat(files): connect encrypted upload, verification and download
 Codex helped with the files page, lib/files and files and chunks handlers. Type-checked integration and confirmed anonymous GET returns 401. ShareDialog uses the confirmed recipient key via PATCH.
+
+What to verify: In two profiles, check the fingerprint independently, compare downloaded bytes with the original and confirm a duplicate share shows a conflict.
 
 
 ## Hanan - feat(files): rotate keys and replace grants in a transaction
 Codex helped with api/revoke, files route, files page and lib/files. Verified a failed rotation left version one intact and a successful rotation kept access for the other recipient in an isolated Atlas test.
 
+What to verify: Repeat with three accounts and an interrupted rotation. Check that the old version survives a failed transaction and that only the retained reader can open the replacement.
+
 
 ## Hanan - test(files): cover tampering, rollback and multi-user rotation
 Codex helped with tests/attacks/files.test.ts and integration.test.ts. Ran the 78 default tests and a separate Atlas test using disposable collections and a mocked session. The test uses synthetic data only.
 
+What to verify: Review which tests mock HTTP or sessions. Run the opt-in Atlas test separately and confirm its temporary collections are removed.
+
 
 ## Hanan - docs(files): explain the design, validation and demonstration
 Codex helped with the README and docs/file-protection.md using the observed test results. Review the draft before including it in the joint report.
+
+What to verify: Compare all claims against the final branch, test logs, and the team's actual division of work.
 
 ## Stage 3 (Zee) — remembering verified contacts
 
@@ -322,3 +334,20 @@ problem stays open until Partner connects it.
 - After Partner connects it: a file from an unpinned owner shows "Signer not
   verified", and shows "Verified" only after comparing fingerprints.
 - Changing a pinned owner's public key in the database shows the file as Blocked.
+
+## Hanan - follow-up review of file security and performance
+
+OpenAI Codex implemented the following revisions after Zee shared a review produced with Claude. The checks below distinguish automated results from work still requiring student verification.
+
+| Area and files | Assistance and checks | What to verify before submission |
+| --- | --- | --- |
+| Signer identity, files page and client.ts | Connected Zee's contacts and dialog. Automated tests rejected unknown and substituted keys. | Compare fingerprints out of band, pin in one browser profile and verify another profile starts untrusted. |
+| File list, signature.ts, store.ts and files API | Reused the canonical digest list for metadata checks. A mocked fetch test counted zero chunk requests for listing. | Inspect browser traffic during refresh, download and rotation. Check a file created before hash lists were stored. |
+| Errors, file routes and client.ts | Separated service failures from integrity failures. Tests exercise 401, 409, 413, 429 and 503 and log redaction. | Disconnect the network, expire a session and repeat a share. Check that no service failure labels a file as tampered. |
+| Revocation, client.ts and files page | Checked grant signatures and selected pinned email or an encryption key digest. A forged grant was rejected. | Confirm the removal prompt identifies the intended account even if the server label changes. |
+| Limits, store.ts and chunks API | Added per-user rate checks, transactional quota checks, owner-scoped cleanup and TTL. Mock tests checked rejection and deletion scope. | Test concurrent tabs at the quota, TTL expiry and retry behavior on a reachable replica set. |
+| tests/attacks | Added offline regression coverage and adapted the isolated integration test to pin the owner. | Compare real and mocked flows. Rerun the Atlas test after resolving TLS connectivity. |
+| CLAUDE.md and docs/file-protection.md | Updated schema, sharing roles and limitations. | Check the schema against MongoDB and confirm contribution boundaries with Zee. |
+| AI_USAGE.md | Expanded verification notes for prior entries. | Record actual student review and changes separately. Do not claim unperformed checks. |
+
+The local suite passed 109 tests. The Atlas test is opt-in and its separate retry failed at TLS setup. TypeScript, ESLint and the production build passed. These results do not establish a successful live browser demonstration of the revisions.
