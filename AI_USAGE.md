@@ -147,3 +147,50 @@ ownership (`lib/crypto/symmetric.ts`/`aad.ts`/`signature.ts`,
   → `/files` redirects to `/login`; 6 failed logins for one email → rate
   limited; wrong-password and nonexistent-email both show the identical
   error text.
+
+## Stage 4 (Zee) — password change
+
+**What AI helped with:** Planned and built password change: re-locking both
+private keys from their stored encrypted copies under a new KEK, the settings
+page, the API routes, unit tests, and an end-to-end check with throwaway
+accounts (deleted afterwards). No Partner files were touched.
+
+**Files touched:**
+- `src/lib/crypto/keystore.ts` (added `relockPrivateKey`), `tests/crypto/keystore.test.ts`
+- `src/lib/auth/verifyAuthKey.ts` (new: rate-limited password re-check for signed-in users)
+- `src/app/api/auth/change-password/route.ts`, `locked-keys/route.ts` (new),
+  `salt/route.ts` (added `GET` for the signed-in user's own salt)
+- `src/app/(account)/settings/password/page.tsx` (new)
+- `src/proxy.ts` (also protects `/settings/...`), this file
+
+**Security decisions to be able to explain:**
+- **Re-lock the stored copies.** Session keys are non-extractable, so they
+  can't be exported. `relockPrivateKey` decrypts the stored bytes and
+  re-encrypts them at once with a fresh IV and the same AAD, never importing them.
+- **The current password is checked again on the server** (`oldAuthKey`), so a
+  stolen cookie can't change the password. `locked-keys` needs it too:
+  otherwise a cookie thief could download the locked keys and guess the
+  password offline. Both routes share one limit of 5 failures per 15 minutes.
+- **The user update and session deletion are one MongoDB transaction**, so the
+  password can't change while a thief's session survives. The update also
+  matches on the old hash, so two simultaneous changes can't overwrite each other.
+- **Public keys and wrapped file keys don't change**, because the key pairs don't.
+
+**Known limitations:**
+- Someone with an old database copy *and* the old password can still unlock
+  the private keys, since the key pairs don't change. Fixing that needs new
+  key pairs and re-wrapping every file key.
+- A cookie thief can use up the 5 attempts and block password changes for 15
+  minutes. Login uses a separate limit, so it isn't affected.
+- A login with the old password that is in progress at the exact moment of the
+  change could still create a session.
+- The 12-character minimum is only checked in the browser, because the server
+  never sees the password.
+
+**What to verify:**
+- The transaction needs a MongoDB replica set. Atlas is one, but a plain
+  standalone local MongoDB is not, and the route would fail there.
+- With two browsers signed in, change the password in one and check that the
+  other is sent to login when it next loads a protected page.
+- Once sharing and upload exist, check that files uploaded before a password
+  change still open after it.
