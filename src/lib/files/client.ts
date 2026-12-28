@@ -1,0 +1,128 @@
+import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
+import { getSession } from "@/lib/crypto/keystore";
+import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
+import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
+import { rewrapForRecipient, type AccessEntry } from "@/lib/crypto/share";
+import { buildSignedData, signFile, verifyFile } from "@/lib/crypto/signature";
+import { encryptFile, encryptName, decryptFile, decryptName, generateFileKey, type Encrypted } from "@/lib/crypto/symmetric";
+import type { ShareRecipient } from "@/components/ShareDialog";
+
+type Packed={iv:string;ct:string};
+export type Item={
+  fileId:string; version:number; ownerId:string; ownerEmail:string; signPublicKey:string;
+  size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
+  members:{userId:string;email:string;proof:string;encPublicKey:string}[];
+  wrapped:{iv:string;wrappedKey:string;ephPub:string};
+};
+export type Recipient={userId:string;encPublicKey:CryptoKey};
+const pack=(p:Encrypted)=>({iv:encode(p.iv),ct:encode(p.ct)});
+const unpack=(p:Packed)=>({iv:decode(p.iv),ct:decode(p.ct)});
+function wrapped(item:Item) {
+  const w=item.wrapped;
+  return {iv:decode(w.iv),wrappedKey:decode(w.wrappedKey),ephPub:decode(w.ephPub)};
+}
+function approval(fileId:string,version:number,userId:string,publicKey:string) {
+  return new TextEncoder().encode(JSON.stringify(["grant-v1",fileId,version,userId,publicKey]));
+}
+async function encodeGrant(g:AccessEntry, publicKey:CryptoKey,fileId:string,version:number) {
+  const raw=encode(await exportPublicKeyRaw(publicKey));
+  const proof=encode(await signFile(getSession().signPrivateKey,approval(fileId,version,g.userId,raw)));
+  return {userId:g.userId,proof,encPublicKey:raw,
+    wrappedKey:encode(g.wrappedKey),iv:encode(g.iv),ephPub:encode(g.ephPub)};
+}
+async function request<T>(path:string, body?:unknown, method=body?"POST":"GET"):Promise<T> {
+  const res=await fetch("/api/"+path,{method,cache:"no-store",...(body?{
+    headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})});
+  if(!res.ok) throw new Error("Blocked");
+  return res.json();
+}
+export const listFiles=()=>request<Item[]>("files");
+
+function check(ok:unknown):asserts ok {
+  if(!ok) throw new Error("Blocked");
+}
+
+// Store a high-water mark and a digest only. Never persist keys or filenames.
+export function remember(storage:Storage, user:string, fileId:string, version:number, signer:string) {
+  const slot="verified-v1:"+user+":"+fileId;
+  const old=storage.getItem(slot);
+  if(old) {
+    const previous=JSON.parse(old);
+    check(previous.version<=version && previous.signer===signer);
+  }
+  storage.setItem(slot,JSON.stringify({version,signer}));
+}
+
+export async function openFile(item:Item) {
+  const me=getSession();
+  const {fileId,version,ownerId,totalChunks}=item;
+  check(Number.isSafeInteger(version) && version>0 && Number.isSafeInteger(item.size) && item.size>=0);
+  check(totalChunks===Math.max(1,Math.ceil(item.size/1048576)));
+  const key=await unwrapFileKey(wrapped(item),me.encPrivateKey,me.encPublicKey,{fileId,version,userId:me.userId});
+  const chunks:Encrypted[]=[];
+  for(let index=0;index<totalChunks;index++) {
+    const query=new URLSearchParams({fileId,version:String(version),index:String(index)});
+    chunks.push(unpack(await request<Packed>("chunks?"+query)));
+  }
+  const name=unpack(item.encName);
+  const data=await buildSignedData(chunks,fileId,version,ownerId,name);
+  const signer=ownerId===me.userId ? me.signPublicKey : await importPublicKeyRaw(decode(item.signPublicKey),"Ed25519");
+  check(await verifyFile(signer,decode(item.signature),data));
+  const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(signer))));
+  remember(localStorage,me.userId,fileId,version,digest);
+  const blob=await decryptFile(key,chunks,fileId,version);
+  check(blob.size===item.size && getSession()===me);
+  const filename=await decryptName(key,name,fileId,version);
+  check(getSession()===me);
+  return {blob,filename};
+}
+
+export async function prepareVersion(blob:Blob, filename:string, fileId:string, version:number, recipients:Recipient[]) {
+  const me=getSession();
+  const key=await generateFileKey();
+  const chunks=await encryptFile(key,blob,fileId,version);
+  const name=await encryptName(key,filename,fileId,version);
+  const data=await buildSignedData(chunks,fileId,version,me.userId,name);
+  const signature=encode(await signFile(me.signPrivateKey,data));
+  const access=await Promise.all(recipients.map(async ({userId,encPublicKey})=>{
+    const grant=await wrapFileKey(key,encPublicKey,{fileId,version,userId});
+    return encodeGrant({userId,...grant},encPublicKey,fileId,version);
+  }));
+  const uploadId=crypto.randomUUID();
+  for (const [index,chunk] of chunks.entries()) {
+    check(getSession()===me);
+    await request("chunks",{fileId,version,uploadId,index,...pack(chunk)});
+  }
+  return {fileId,version,uploadId,size:blob.size,access,encName:pack(name),signature};
+}
+
+export async function upload(file:File) {
+  const me=getSession();
+  const doc=await prepareVersion(file,file.name,crypto.randomUUID(),1,[me]);
+  await request("files",doc);
+}
+
+export async function revoke(item:Item,removed:string) {
+  const me=getSession();
+  check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
+  const {blob,filename}=await openFile(item);
+  const recipients:Recipient[]=[me];
+  for(const m of item.members) {
+    if(m.userId===me.userId || m.userId===removed) continue;
+    // Only re-wrap for public keys previously approved by the owner.
+    check(await verifyFile(me.signPublicKey,decode(m.proof),
+      approval(item.fileId,item.version,m.userId,m.encPublicKey)));
+    recipients.push({userId:m.userId,encPublicKey:await importPublicKeyRaw(decode(m.encPublicKey),"X25519")});
+  }
+  const doc=await prepareVersion(blob,filename,item.fileId,item.version+1,recipients);
+  await request("revoke",{...doc,removed});
+  const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(me.signPublicKey))));
+  remember(localStorage,me.userId,item.fileId,doc.version,digest);
+}
+
+export async function share(item:Item,recipient:ShareRecipient) {
+  const {fileId,version}=item;
+  const entry=await rewrapForRecipient(wrapped(item),getSession(),recipient.encPublicKey,
+    {fileId,version,recipientUserId:recipient.userId});
+  await request("files",{fileId,version,entry:await encodeGrant(entry,recipient.encPublicKey,fileId,version)},"PATCH");
+}

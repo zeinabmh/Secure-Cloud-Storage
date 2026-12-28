@@ -42,3 +42,22 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
 
+
+## Encrypted files
+
+Use Node.js 24 and npm ci. Configure .env.local using .env.local.example.
+Use an individual Atlas database account with a transaction-capable replica set.
+Keep all credentials out of Git. Run npm run dev and sign in at /login to unlock /files.
+A page reload clears the in-memory private keys and requires another unlock.
+
+Run npm test, npm run lint, npx tsc --noEmit and npm run build.
+The database test is opt-in. In PowerShell use a dedicated test database in
+MONGODB_URI and run the following from the project directory.
+
+    $env:RUN_FILE_DB='1'
+    node --env-file=.env.local node_modules/vitest/vitest.mjs run tests/attacks/integration.test.ts
+    Remove-Item Env:RUN_FILE_DB
+
+The test creates and drops only randomly prefixed test collections.
+See [file protection and demo notes](docs/file-protection.md) for design,
+verification steps, the AI declaration and known limitations.

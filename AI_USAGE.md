@@ -247,3 +247,34 @@ files were touched. Nothing changes real file access yet.
   look the user up again.
 - With two accounts, check that the fingerprint in the dialog is the same as
   the one on the other user's Settings > Security page.
+
+## Stage 1b (Hanan) - AES-GCM and AAD
+Codex helped implement and explain src/lib/crypto/symmetric.ts and
+src/lib/crypto/aad.ts and write tests/crypto/symmetric.test.ts.
+All 58 tests passed locally. Review the AAD order and final-chunk flag,
+and verify during upload integration that each version gets a new key
+and that the same key is wrapped for recipients. Signatures are pending.
+
+## Hanan - feat(crypto): sign encrypted file versions and authenticate chunks
+Codex helped with signature.ts and signature.test.ts. Verified Ed25519 signatures and rejection of altered metadata in Vitest.
+
+
+## Hanan - feat(files): add responsive verification table
+Codex helped with src/app/files/FileTable.tsx. Compared the five metadata columns and status colors with the supplied mockup. Check interaction in the integrated page.
+
+
+## Hanan - feat(files): connect encrypted upload, verification and download
+Codex helped with the files page, lib/files and files and chunks handlers. Type-checked integration and confirmed anonymous GET returns 401. ShareDialog uses the confirmed recipient key via PATCH.
+
+
+## Hanan - feat(files): rotate keys and replace grants in a transaction
+Codex helped with api/revoke, files route, files page and lib/files. Verified a failed rotation left version one intact and a successful rotation kept access for the other recipient in an isolated Atlas test.
+
+
+## Hanan - test(files): cover tampering, rollback and multi-user rotation
+Codex helped with tests/attacks/files.test.ts and integration.test.ts. Ran the 78 default tests and a separate Atlas test using disposable collections and a mocked session. The test uses synthetic data only.
+
+
+## Hanan - docs(files): explain the design, validation and demonstration
+Codex helped with the README and docs/file-protection.md using the observed test results. Review the draft before including it in the joint report.
+

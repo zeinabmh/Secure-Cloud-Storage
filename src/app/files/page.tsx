@@ -1,0 +1,120 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
+import { logout } from "@/lib/auth/logout";
+import { getSession } from "@/lib/crypto/keystore";
+import { listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import ShareDialog from "@/components/ShareDialog";
+import FileTable, { type Row } from "./FileTable";
+
+type Entry=Row & {item:Item};
+const button="cursor-pointer rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface disabled:opacity-50 disabled:cursor-wait";
+function save(blob:Blob,name:string) {
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download=name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+export default function FilesPage() {
+  useRequireUnlockedSession();
+  const router=useRouter();
+  const input=useRef<HTMLInputElement>(null);
+  const epoch=useRef(0);
+  const [rows,setRows]=useState<Entry[]>([]);
+  const [busy,setBusy]=useState(true);
+  const [message,setMessage]=useState("Checking files…");
+  const [sharing,setSharing]=useState<Item|null>(null);
+
+  async function refresh(success="") {
+    const run=++epoch.current;
+    try {
+      const me=getSession();
+      const items=await listFiles();
+      if(run!==epoch.current) return;
+      const entries=items.map((item):Entry=>({id:item.fileId,item,name:"Encrypted file",
+        owner:item.ownerId===me.userId?"You":item.ownerEmail,size:item.size,
+        changed:item.changedAt,status:"Checking"}));
+      setRows(entries);
+      for(const row of entries) {
+        if(run!==epoch.current) return;
+        let name="Encrypted file", status:Row["status"]="Blocked";
+        try { name=(await openFile(row.item)).filename; status="Verified"; } catch {}
+        if(run!==epoch.current) return;
+        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status}:r));
+      }
+      setMessage(success);
+    } catch {
+      if(run===epoch.current) {setRows([]);setMessage("Could not load files. Refresh or sign in again.");}
+    } finally {if(run===epoch.current) setBusy(false);}
+  }
+  useEffect(()=>{
+    const generation=epoch;
+    const timer=setTimeout(()=>void refresh(),0);
+    return ()=>{clearTimeout(timer);generation.current++;};
+  },[]);
+
+  async function act(label:string,work:()=>Promise<void>,success:string,row?:Entry) {
+    setBusy(true);setMessage(label);
+    try {
+      await work();
+      if(row) setMessage(success);
+      else await refresh(success);
+    } catch {
+      if(row) setRows(old=>old.map(r=>r.id===row.id?{...r,status:"Blocked",name:"Encrypted file"}:r));
+      setMessage("Blocked. Nothing was downloaded. Refresh and try again.");
+    } finally {setBusy(false);}
+  }
+
+  return <main className="mx-auto min-h-screen max-w-7xl px-5 py-8 sm:px-12">
+    <header className="flex flex-wrap items-center justify-between gap-5 border-b border-divider pb-6">
+      <Link href="/files" className="font-bold tracking-tight"><span className="text-verified">◆</span> Secure Cloud Storage</Link>
+      <nav className="flex items-center gap-5 text-sm">
+        <Link href="/settings/security">Security</Link><Link href="/settings/password">Password</Link>
+        <button className={button} onClick={()=>{epoch.current++;setRows([]);void logout(router);}}>Sign out</button>
+      </nav>
+    </header>
+    <div className="mt-14 mb-4 flex flex-wrap items-center justify-between gap-4">
+      <div><h1 className="text-4xl font-bold tracking-tight">Files</h1>
+        <p className="mt-2 text-sm text-text-muted">Encrypted on your device before upload.</p></div>
+      <div className="flex gap-3">
+        <button className={button} disabled={busy} onClick={()=>{setBusy(true);void refresh();}}>Refresh</button>
+        <input ref={input} hidden type="file" onChange={e=>{
+          const f=e.target.files?.[0];e.target.value="";
+          if(f) void act("Encrypting and uploading…",()=>upload(f),"Upload complete.");
+        }}/>
+        <button className="cursor-pointer rounded-lg bg-accent px-5 py-3 font-semibold text-white hover:brightness-110 disabled:opacity-50"
+          disabled={busy} onClick={()=>input.current?.click()}>＋ Upload file</button>
+      </div>
+    </div>
+    <p role="status" className="min-h-8 text-sm text-text-muted">{message}</p>
+    <FileTable rows={rows} actions={r=>{
+      const row=r as Entry;
+      const item=row.item;
+      if(row.status!=="Verified") return <span aria-label="Unavailable">—</span>;
+      return <div className="flex flex-wrap gap-2 py-3">
+        <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
+          const {blob,filename}=await openFile(item);save(blob,filename);
+        },"Download ready.",row)}>Download</button>
+        {!!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
+        {item.members.filter(m=>m.userId!==item.ownerId).map(m=>
+          <button key={m.userId} className={button+" text-blocked"} disabled={busy} onClick={()=>{
+            if(window.confirm("Remove access for "+m.email+"? Previous downloads will remain readable.")){
+              void act("Creating a new encrypted version…",()=>revoke(item,m.userId),"Access removed.");
+            }
+          }}>Revoke {m.email}</button>)}
+      </div>;
+    }}/>
+    {!busy && !rows.length && !message.startsWith("Could") && <div className="py-20 text-center">
+      <h2 className="text-xl font-semibold">No files yet</h2><p className="mt-2 text-text-muted">Upload a file or ask someone to share one with you.</p>
+    </div>}
+    {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
+      setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
+    }}/>}
+  </main>;
+}
