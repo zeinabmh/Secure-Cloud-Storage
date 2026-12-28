@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
-import { listFiles, openFile, share, upload, type Item } from "@/lib/files/client";
+import { listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
@@ -102,6 +102,12 @@ export default function FilesPage() {
           const {blob,filename}=await openFile(item);save(blob,filename);
         },"Download ready.",row)}>Download</button>
         {!!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
+        {item.members.filter(m=>m.userId!==item.ownerId).map(m=>
+          <button key={m.userId} className={button+" text-blocked"} disabled={busy} onClick={()=>{
+            if(window.confirm("Remove access for "+m.email+"? Previous downloads will remain readable.")){
+              void act("Creating a new encrypted version…",()=>revoke(item,m.userId),"Access removed.");
+            }
+          }}>Revoke {m.email}</button>)}
       </div>;
     }}/>
     {!busy && !rows.length && !message.startsWith("Could") && <div className="py-20 text-center">

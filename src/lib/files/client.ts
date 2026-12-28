@@ -102,6 +102,24 @@ export async function upload(file:File) {
   await request("files",doc);
 }
 
+export async function revoke(item:Item,removed:string) {
+  const me=getSession();
+  check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
+  const {blob,filename}=await openFile(item);
+  const recipients:Recipient[]=[me];
+  for(const m of item.members) {
+    if(m.userId===me.userId || m.userId===removed) continue;
+    // Only re-wrap for public keys previously approved by the owner.
+    check(await verifyFile(me.signPublicKey,decode(m.proof),
+      approval(item.fileId,item.version,m.userId,m.encPublicKey)));
+    recipients.push({userId:m.userId,encPublicKey:await importPublicKeyRaw(decode(m.encPublicKey),"X25519")});
+  }
+  const doc=await prepareVersion(blob,filename,item.fileId,item.version+1,recipients);
+  await request("revoke",{...doc,removed});
+  const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(me.signPublicKey))));
+  remember(localStorage,me.userId,item.fileId,doc.version,digest);
+}
+
 export async function share(item:Item,recipient:ShareRecipient) {
   const {fileId,version}=item;
   const entry=await rewrapForRecipient(wrapped(item),getSession(),recipient.encPublicKey,

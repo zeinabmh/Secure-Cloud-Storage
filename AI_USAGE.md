@@ -267,3 +267,7 @@ Codex helped with src/app/files/FileTable.tsx. Compared the five metadata column
 Codex helped with the files page, lib/files and files and chunks handlers. Type-checked integration and confirmed anonymous GET returns 401. ShareDialog uses the confirmed recipient key via PATCH.
 
 
+## Hanan - feat(files): rotate keys and replace grants in a transaction
+Codex helped with api/revoke, files route, files page and lib/files. Verified a failed rotation left version one intact and a successful rotation kept access for the other recipient in an isolated Atlas test.
+
+
