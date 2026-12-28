@@ -271,3 +271,7 @@ Codex helped with the files page, lib/files and files and chunks handlers. Type-
 Codex helped with api/revoke, files route, files page and lib/files. Verified a failed rotation left version one intact and a successful rotation kept access for the other recipient in an isolated Atlas test.
 
 
+## Hanan - test(files): cover tampering, rollback and multi-user rotation
+Codex helped with tests/attacks/files.test.ts and integration.test.ts. Ran the 78 default tests and a separate Atlas test using disposable collections and a mocked session. The test uses synthetic data only.
+
+
