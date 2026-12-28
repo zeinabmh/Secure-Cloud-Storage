@@ -263,3 +263,6 @@ Codex helped with signature.ts and signature.test.ts. Verified Ed25519 signature
 Codex helped with src/app/files/FileTable.tsx. Compared the five metadata columns and status colors with the supplied mockup. Check interaction in the integrated page.
 
 
+
+## Hanan - upload
+Codex implemented staging and publication in lib/files and the files and chunks APIs. Verified with a synthetic Atlas upload.
