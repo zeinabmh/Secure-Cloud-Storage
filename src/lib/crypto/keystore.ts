@@ -146,6 +146,45 @@ export async function reimportAsNonExtractable(
   return nonExtractable;
 }
 
+/**
+ * Checks that the public keys belong to the private keys. Throws if not.
+ *
+ * At login the private keys are protected by AES-GCM, but the public keys are
+ * just whatever the server sent. Without this check a malicious server could
+ * give a user and their contact the same fake key: their fingerprints would
+ * match, and the server could read files wrapped for that key.
+ */
+export async function assertKeyPairsMatch(
+  keys: Pick<Session, "encPrivateKey" | "encPublicKey" | "signPrivateKey" | "signPublicKey">,
+): Promise<void> {
+  // Ed25519: a signature by the private key must verify with the public key.
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const signature = await crypto.subtle.sign("Ed25519", keys.signPrivateKey, challenge);
+  const signOk = await crypto.subtle.verify("Ed25519", keys.signPublicKey, signature, challenge);
+
+  // X25519: ECDH with a temporary key pair must give the same secret from
+  // both sides, which only works if the user's two halves belong together.
+  const temp = (await crypto.subtle.generateKey("X25519", false, ["deriveBits"])) as CryptoKeyPair;
+  const viaPrivate = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "X25519", public: temp.publicKey },
+      keys.encPrivateKey,
+      256,
+    ),
+  );
+  const viaPublic = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "X25519", public: keys.encPublicKey },
+      temp.privateKey,
+      256,
+    ),
+  );
+  // Both values are local and used once, so a plain comparison is fine here.
+  const encOk = viaPrivate.every((byte, i) => byte === viaPublic[i]);
+
+  if (!signOk || !encOk) throw new Error("Key pair mismatch");
+}
+
 // In-memory only — this is deliberately a plain module-level variable, not
 // anything persisted to localStorage/sessionStorage/cookies. It disappears
 // on page reload and on clearSession(), by design.

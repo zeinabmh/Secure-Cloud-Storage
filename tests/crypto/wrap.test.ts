@@ -37,6 +37,9 @@ describe("wrap", () => {
       context,
     );
 
+    // Downloads rely on this default; only share.ts opts out.
+    expect(unwrapped.extractable).toBe(false);
+
     // The happy path: the recipient ends up with a key that behaves
     // identically to the original file key.
     await encryptDecryptRoundTrip(fileKey, unwrapped);
