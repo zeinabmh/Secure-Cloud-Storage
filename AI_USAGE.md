@@ -351,3 +351,47 @@ OpenAI Codex implemented the following revisions after Zee shared a review produ
 | AI_USAGE.md | Expanded verification notes for prior entries. | Record actual student review and changes separately. Do not claim unperformed checks. |
 
 The local suite passed 109 tests. The Atlas test is opt-in and its separate retry failed at TLS setup. TypeScript, ESLint and the production build passed. These results do not establish a successful live browser demonstration of the revisions.
+
+## Review fixes (Zee) — form state and leftover sessions
+
+**What AI helped with:** Claude tested the merged app in Chrome and found two
+problems in Zee's files, then planned and fixed them with unit tests and a
+second check in Chrome, using throwaway accounts (deleted afterwards). No
+Partner files were touched.
+
+**Files touched:**
+- `src/app/(auth)/login/page.tsx`, `src/app/(auth)/register/page.tsx`,
+  `src/app/(account)/settings/password/page.tsx`, `src/components/PasswordInput.tsx`
+- `src/lib/auth/session.ts` (`createSession`)
+- `tests/auth/session.test.ts`, `tests/auth/login-route.test.ts` (new), this file
+
+**What was wrong:**
+- **Passwords stayed in the page.** With `cacheComponents`, Next.js hides a page
+  instead of removing it, so a typed password was still in a hidden field after
+  sign-out. The sign-in button also stayed disabled until a reload.
+- **Unlocking after a refresh left an extra session.** The new cookie replaced
+  the old one, so sign-out could no longer delete the old session, which stayed
+  valid for up to 7 days.
+
+**Security decisions to be able to explain:**
+- **Forms are cleared when the page is left**, not when it is shown again, so
+  the password doesn't sit in memory in between. Login and register also clear
+  it as soon as they succeed.
+- **`createSession` deletes this browser's previous session.** Every way of
+  signing in goes through it, so none can forget. It only runs after the
+  password was checked, so a wrong password doesn't sign anyone out.
+- **Sessions on other devices stay valid.** Only a password change ends those.
+
+**Known limitations:**
+- JavaScript can't force the browser to wipe a password from memory. Clearing
+  it only removes it from the page and from React's current state.
+- If the database fails between deleting the old session and saving the new
+  one, the user has to sign in again.
+- Sessions left behind before this fix stay valid until they expire (7 days).
+
+**What to verify:**
+- The form resets have no unit test, because they depend on Next.js hiding real
+  pages. In Chrome: sign in, sign out and sign in again without reloading, and
+  leave each form half filled and check that it is empty when you come back.
+- Refresh `/files`, unlock, sign out, and check that this browser's session is
+  gone from the `sessions` collection.

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useLayoutEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import AuthBrandPanel from "@/components/AuthBrandPanel";
@@ -48,6 +48,17 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Next.js hides this page instead of unmounting it (cacheComponents), so state
+  // would outlive the visit. This cleanup runs when the page is hidden.
+  useLayoutEffect(() => {
+    return () => {
+      setEmail("");
+      setPassword("");
+      setIsSubmitting(false);
+      setError(null);
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -119,6 +130,8 @@ function LoginForm() {
       await assertKeyPairsMatch(session);
       setSession(session);
 
+      setPassword("");
+      setIsSubmitting(false);
       router.push(returnTo);
     } catch {
       // Covers a tampered/corrupted locked key (unlockPrivateKey throws) the
