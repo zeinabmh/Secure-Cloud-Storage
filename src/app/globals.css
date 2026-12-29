@@ -37,3 +37,17 @@ body {
   color: var(--color-text);
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
+
+/* Browser autofill (Chrome/Edge/Safari) paints inputs light blue with dark
+   text. This keeps autofilled fields in the dark design: the inset shadow
+   covers the autofill background, and the long transition stops the
+   browser's colour from flashing back in. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--color-text) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--color-surface) inset !important;
+  caret-color: var(--color-text);
+  transition: background-color 9999s ease-out 0s;
+}
