@@ -4,11 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import FingerprintCheck from "@/components/FingerprintCheck";
 import { decodeB64 } from "@/lib/auth/browserBinary";
 import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
-import { contactStatus, pinContact } from "@/lib/crypto/contacts";
+import {
+  contactStatus,
+  normalizeEmail,
+  pinContact,
+  pinKind,
+  pinnedEmail,
+  type PinKind,
+} from "@/lib/crypto/contacts";
 import { fingerprint } from "@/lib/crypto/fingerprint";
 import { getSession } from "@/lib/crypto/keystore";
 
 const LOOKUP_ERROR = "Lookup failed. Please try again.";
+const CHANGED_ERROR = "This contact's key has changed. Don't share.";
 
 export interface ShareRecipient {
   userId: string;
@@ -19,10 +27,9 @@ export interface ShareRecipient {
 
 interface ShareDialogProps {
   /**
-   * Called once the user confirms the fingerprints match and the contact is
-   * pinned. Use the keys passed here and don't look the user up again: these
-   * are the keys that were compared, and a second lookup would let the server
-   * swap them.
+   * Called with a contact whose keys are pinned. Use the keys passed here and
+   * don't look the user up again: these are the keys that were checked, and a
+   * second lookup would let the server swap them.
    */
   onConfirm: (recipient: ShareRecipient) => void;
   onClose: () => void;
@@ -31,6 +38,7 @@ interface ShareDialogProps {
 interface FoundRecipient {
   recipient: ShareRecipient;
   fingerprint: string;
+  kind: PinKind;
 }
 
 async function lookUpRecipient(email: string): Promise<FoundRecipient | { error: string }> {
@@ -51,18 +59,26 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
   };
   if (data.userId === getSession().userId) return { error: "That's your own account." };
 
-  // The fingerprint and the imported keys come from the same bytes, so what
-  // the user compares is exactly what the file key gets wrapped for.
+  // The fingerprint and the imported keys come from the same bytes, so what is
+  // pinned (and maybe compared) is exactly what the file key gets wrapped for.
   const encRaw = decodeB64(data.encPublicKey);
   const signRaw = decodeB64(data.signPublicKey);
-  const status = await contactStatus({
-    userId: data.userId,
-    encPublicKey: encRaw,
-    signPublicKey: signRaw,
-  });
-  if (status === "changed") {
-    return { error: "This contact's key has changed. Don't share." };
+  // Looking someone up counts as first use, so this pins a new contact.
+  let status;
+  try {
+    status = await contactStatus({
+      userId: data.userId,
+      encPublicKey: encRaw,
+      signPublicKey: signRaw,
+      email,
+    });
+  } catch {
+    return { error: "Couldn't check and save this contact, so you can't share with them." };
   }
+  if (status === "changed") return { error: CHANGED_ERROR };
+  // The server could answer with a different known contact. Their keys match
+  // their own pin, but they aren't who the user asked for.
+  if (pinnedEmail(data.userId) !== normalizeEmail(email)) return { error: CHANGED_ERROR };
   return {
     recipient: {
       userId: data.userId,
@@ -71,6 +87,7 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
       signPublicKey: await importPublicKeyRaw(signRaw, "Ed25519"),
     },
     fingerprint: await fingerprint(encRaw, signRaw),
+    kind: pinKind(data.userId) ?? "first-use",
   };
 }
 
@@ -79,7 +96,7 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [email, setEmail] = useState("");
   const [found, setFound] = useState<FoundRecipient | null>(null);
-  const [isMatchConfirmed, setIsMatchConfirmed] = useState(false);
+  const [isComparing, setIsComparing] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,10 +106,10 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
     return () => dialog?.close();
   }, []);
 
-  // A confirmation must never carry over to a different recipient.
+  // A result must never carry over to a different recipient.
   function resetRecipient() {
     setFound(null);
-    setIsMatchConfirmed(false);
+    setIsComparing(false);
     setError(null);
   }
 
@@ -111,16 +128,18 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
     }
   }
 
-  function handleConfirm() {
-    if (!found || !isMatchConfirmed) return;
+  function handleMatch() {
+    if (!found) return;
     const { userId, email: comparedEmail } = found.recipient;
     try {
       pinContact({ userId, email: comparedEmail, fingerprint: found.fingerprint });
     } catch {
-      setError("Couldn't save this contact, so nothing was shared.");
+      setError("Couldn't mark this contact as verified.");
       return;
     }
-    onConfirm(found.recipient);
+    setError(null);
+    setFound({ ...found, kind: "verified" });
+    setIsComparing(false);
   }
 
   return (
@@ -175,12 +194,28 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
       )}
 
       {found && (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <p role="status" className="font-bold">
+            {found.kind === "verified" ? "Verified contact" : "Known contact (not verified)"}
+          </p>
+          {found.kind === "first-use" && !isComparing && (
+            <button
+              type="button"
+              onClick={() => setIsComparing(true)}
+              className="cursor-pointer text-sm font-bold text-verified underline"
+            >
+              Compare fingerprint
+            </button>
+          )}
+        </div>
+      )}
+
+      {found && isComparing && (
         <FingerprintCheck
           email={found.recipient.email}
           fingerprint={found.fingerprint}
           mismatchAdvice="don't share"
-          isConfirmed={isMatchConfirmed}
-          onConfirmedChange={setIsMatchConfirmed}
+          onMatch={handleMatch}
         />
       )}
 
@@ -194,8 +229,8 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
         </button>
         <button
           type="button"
-          disabled={!found || !isMatchConfirmed}
-          onClick={handleConfirm}
+          disabled={!found}
+          onClick={() => found && onConfirm(found.recipient)}
           className="h-12 rounded-lg bg-accent px-6 font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           Share

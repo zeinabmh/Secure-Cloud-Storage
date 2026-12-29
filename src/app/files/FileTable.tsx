@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
+import type { PinKind } from "@/lib/crypto/contacts";
 
 export type Row = {
-  id: string; name: string; owner: string; size: number; changed: string;
-  status: "Checking" | "Signature valid" | "Verified" | "Blocked" | "Signer not verified" | "Download to verify" | "Unavailable";
+  id: string; name: string; owner: string; contact?: PinKind | null; size: number; changed: string;
+  status: "Checking" | "Signature valid" | "Verified" | "Blocked" | "Download to verify" | "Unavailable";
 };
 
 function sizeLabel(n: number) {
@@ -29,7 +30,9 @@ export default function FileTable({ rows, actions }: {
             <bdi className="max-w-60 truncate" title={row.name}>{row.name}</bdi>
           </span>
         </th>
-        <td className="max-w-48 truncate pr-4">{row.owner}</td>
+        <td className="max-w-48 truncate pr-4">{row.owner}
+          {row.contact && <span className="block text-xs text-text-muted">{row.contact === "verified" ? "Verified contact" : "Known contact"}</span>}
+        </td>
         <td className="whitespace-nowrap pr-5">{sizeLabel(row.size)}</td>
         <td className="whitespace-nowrap pr-5">{new Date(row.changed).toLocaleDateString("en-US",{month:"short",day:"numeric"})}</td>
         <td className="pr-5 font-semibold whitespace-nowrap">

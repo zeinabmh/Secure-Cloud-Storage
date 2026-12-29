@@ -5,17 +5,16 @@ interface FingerprintCheckProps {
   fingerprint: string;
   /** What not to do if the fingerprints differ, e.g. "don't share". */
   mismatchAdvice: string;
-  isConfirmed: boolean;
-  onConfirmedChange: (isConfirmed: boolean) => void;
+  /** Called when the user says the fingerprints match. */
+  onMatch: () => void;
 }
 
-/** The comparison step, shared by every dialog that pins a contact. */
+/** The optional comparison step, shared by every dialog that verifies a contact. */
 export default function FingerprintCheck({
   email,
   fingerprint,
   mismatchAdvice,
-  isConfirmed,
-  onConfirmedChange,
+  onMatch,
 }: FingerprintCheckProps) {
   return (
     <div className="mt-6">
@@ -25,15 +24,13 @@ export default function FingerprintCheck({
         Ask them to read their fingerprint from Settings and compare it. Do this by phone or in
         person, not through this app. If it doesn&apos;t match, {mismatchAdvice}.
       </p>
-      <label className="mt-4 flex cursor-pointer items-center gap-3 font-bold">
-        <input
-          type="checkbox"
-          checked={isConfirmed}
-          onChange={(e) => onConfirmedChange(e.target.checked)}
-          className="h-5 w-5 accent-accent"
-        />
-        The fingerprints match
-      </label>
+      <button
+        type="button"
+        onClick={onMatch}
+        className="mt-4 h-12 w-full rounded-lg border-2 border-border bg-surface px-5 font-bold"
+      >
+        They match, mark as verified
+      </button>
     </div>
   );
 }

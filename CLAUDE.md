@@ -24,7 +24,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
   - `keystore.ts`: locks private keys with the KEK (AES-GCM) and holds unlocked keys in memory for the session
   - `signature.ts`: Ed25519 sign and verify of the canonical file data
   - `fingerprint.ts`: SHA-256 public-key fingerprints for display
-  - `contacts.ts`: remembers compared fingerprints per contact in `localStorage`, and says whether a file's owner is "trusted", "unverified" or "changed"
+  - `contacts.ts`: pins each contact's keys in `localStorage` on first use, says whether they are "trusted" or "changed", and records whether the pin is "first-use" or "verified" (fingerprint compared)
   - `wrap.ts`: ECIES file-key wrapping: ephemeral X25519 key pair, ECDH, HKDF (info "file-key-wrap-v1", salt = ephemeral public key + recipient public key), AES-GCM
   - `share.ts`: re-wraps a file key for a recipient (unwrap with own keys, wrap with theirs)
   - `aad.ts`: one helper that builds AAD bytes, used by both encrypt and decrypt
@@ -51,7 +51,10 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 - KEK and imported private keys are non-extractable `CryptoKey` objects, kept in memory only, cleared on logout.
 - `src/lib/files/client.ts` handles trust checks, preview, transfer, sharing and rotation. `src/lib/files/store.ts` handles server validation, quota, collections, publication and session enforcement.
 - GET /api/files returns both owner public keys. Require contactStatus trusted before reading a shared name or file. Use local keys for own files and pinned email for trusted contacts. Never trust a recipient label from the server.
-- Verify the signed hash list before showing a name. On download, rebuild the signed data from actual chunks. Older files without hashes require download to verify. A change of pinned keys blocks the file. Use VerifySignerDialog for an unknown signer.
+- Verify the signed hash list before showing a name. On download, rebuild the signed data from actual chunks. Older files without hashes require download to verify. A change of pinned keys blocks the file. VerifySignerDialog is optional and upgrades a first-use pin to verified.
+- Contact trust is trust on first use (TOFU), as in SSH and Signal. `contactStatus` pins a new contact automatically. Different keys, a damaged pin, or a new user ID with an already pinned email are "changed" and blocked. Never add a way to accept a changed key, and never downgrade a verified pin. Normalize emails with `normalizeEmail` before comparing or pinning them.
+- Before a revoke re-wraps the file key, every remaining user must pass `contactStatus`. Stop before uploading anything if one is "changed".
+- TOFU limitation: a server that is malicious at the very first contact can hand out its own key. Only comparing fingerprints reveals it, so keep that option visible.
 - Never log, persist in localStorage, or send keys, passwords or plaintext.
 - Return the same generic error for a wrong key and tampered data.
 - Never commit `.env` files or secrets.
@@ -66,7 +69,7 @@ Match the mockups in `design/` (`login.png`, `files.png`). Dark UI with one vivi
 - Status: "Verified" in light purple `#E07BFF` with a check icon, "Blocked" in coral `#F0806A` with a warning icon
 - Typography: heavy, tight grotesque for headings (use Geist from Next.js unless told otherwise), bold labels
 - Login: split screen. Left half is purple with the white "Secure Cloud Storage" wordmark at top and a dark envelope with a purple wax seal and keyhole at the bottom (build it in SVG). Right half is the sign-in form: Email, Password, purple "Sign in" button, outlined "Use my recovery key" button.
-- Files page: table with columns Name, Signed by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes.
+- Files page: table with columns Name, Signed by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Signed by", show "Known contact" or "Verified contact" for other people's files.
 - Recovery key is future work: show the button but disabled, with a "Coming soon" tooltip.
 
 ## Team and ownership

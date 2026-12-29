@@ -1,14 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { contactStatus, pinContact, pinnedEmail } from "../../src/lib/crypto/contacts";
+import {
+  contactStatus,
+  normalizeEmail,
+  pinContact,
+  pinKind,
+  pinnedEmail,
+} from "../../src/lib/crypto/contacts";
 import { fingerprint } from "../../src/lib/crypto/fingerprint";
 import { clearSession, setSession, type Session } from "../../src/lib/crypto/keystore";
 
 const alice = {
   userId: "alice",
+  email: "alice@example.com",
   encPublicKey: new Uint8Array(32).fill(1),
   signPublicKey: new Uint8Array(32).fill(2),
 };
 const otherKey = new Uint8Array(32).fill(3);
+const ALICE_SLOT = "contact-v1:bob:alice";
 
 let stored: Map<string, string>;
 
@@ -17,19 +25,27 @@ function signInAs(userId: string) {
   setSession({ userId } as Session);
 }
 
-async function pinAlice() {
+const aliceFingerprint = () => fingerprint(alice.encPublicKey, alice.signPublicKey);
+
+/** What the dialogs do once the user says the fingerprints match. */
+async function verifyAlice() {
   pinContact({
     userId: alice.userId,
-    email: "alice@example.com",
-    fingerprint: await fingerprint(alice.encPublicKey, alice.signPublicKey),
+    email: alice.email,
+    fingerprint: await aliceFingerprint(),
   });
 }
 
 beforeEach(() => {
   stored = new Map();
   vi.stubGlobal("localStorage", {
+    get length() {
+      return stored.size;
+    },
+    key: (index: number) => [...stored.keys()][index] ?? null,
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => void stored.set(key, value),
+    clear: () => stored.clear(),
   });
   signInAs("bob");
 });
@@ -39,104 +55,196 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("contactStatus", () => {
-  it("is unverified until the contact is pinned, then trusted", async () => {
-    expect(await contactStatus(alice)).toBe("unverified");
-    // Asking must not pin anyone by itself.
-    expect(await contactStatus(alice)).toBe("unverified");
-    await pinAlice();
+describe("first use", () => {
+  it("pins a new contact automatically and trusts them", async () => {
+    expect(pinKind(alice.userId)).toBeNull();
     expect(await contactStatus(alice)).toBe("trusted");
+    expect(pinKind(alice.userId)).toBe("first-use");
+    expect(pinnedEmail(alice.userId)).toBe("alice@example.com");
   });
 
-  it.each(["encPublicKey", "signPublicKey"] as const)(
-    "is changed when a pinned contact's %s is replaced",
-    async (field) => {
-      await pinAlice();
-      expect(await contactStatus({ ...alice, [field]: otherKey })).toBe("changed");
-    },
-  );
-
-  it("doesn't carry a pin over to another contact with the same keys", async () => {
-    await pinAlice();
-    expect(await contactStatus({ ...alice, userId: "mallory" })).toBe("unverified");
+  it("trusts the same keys later without changing the pin", async () => {
+    await contactStatus(alice);
+    const before = stored.get(ALICE_SLOT);
+    expect(await contactStatus(alice)).toBe("trusted");
+    expect(stored.get(ALICE_SLOT)).toBe(before);
   });
 
-  it("doesn't share pins between accounts in the same browser", async () => {
-    await pinAlice();
-    signInAs("carol");
-    expect(await contactStatus(alice)).toBe("unverified");
-    expect(pinnedEmail(alice.userId)).toBeNull();
+  it("lets only one of two parallel first uses with different keys win", async () => {
+    const results = await Promise.all([
+      contactStatus(alice),
+      contactStatus({ ...alice, signPublicKey: otherKey }),
+    ]);
+    expect(results.sort()).toEqual(["changed", "trusted"]);
   });
 
-  it("trusts the signed-in user's own ID", async () => {
+  it("trusts the signed-in user's own ID without pinning it", async () => {
     signInAs(alice.userId);
     expect(await contactStatus(alice)).toBe("trusted");
+    expect(stored.size).toBe(0);
   });
 
-  it.each(["not json", "null", "{}", '{"email":"alice@example.com"}', '{"email":1,"fingerprint":2}'])(
-    "treats a damaged pin as unverified: %s",
+  it("keeps pins separate per signed-in user", async () => {
+    await contactStatus(alice);
+    signInAs("carol");
+    expect(pinKind(alice.userId)).toBeNull();
+    expect(pinnedEmail(alice.userId)).toBeNull();
+    // Carol's first use is her own, so other keys (or IDs) aren't "changed" for her.
+    expect(await contactStatus({ ...alice, userId: "alice2", encPublicKey: otherKey })).toBe(
+      "trusted",
+    );
+    signInAs("bob");
+    expect(await contactStatus(alice)).toBe("trusted");
+  });
+});
+
+describe("changed keys", () => {
+  it.each([
+    ["first-use", "encPublicKey"],
+    ["first-use", "signPublicKey"],
+    ["verified", "encPublicKey"],
+    ["verified", "signPublicKey"],
+  ] as const)("blocks a %s contact whose %s is replaced, every time", async (kind, field) => {
+    await contactStatus(alice);
+    if (kind === "verified") await verifyAlice();
+    const before = stored.get(ALICE_SLOT);
+
+    const changed = { ...alice, [field]: otherKey };
+    expect(await contactStatus(changed)).toBe("changed");
+    expect(await contactStatus(changed)).toBe("changed");
+    expect(stored.get(ALICE_SLOT)).toBe(before);
+    expect(await contactStatus(alice)).toBe("trusted");
+  });
+
+  it("can't be accepted by verifying the new key", async () => {
+    await contactStatus(alice);
+    const fake = await fingerprint(otherKey, otherKey);
+    expect(() => pinContact({ ...alice, fingerprint: fake })).toThrow("Contact key changed");
+    expect(pinKind(alice.userId)).toBe("first-use");
+    expect(await contactStatus(alice)).toBe("trusted");
+  });
+});
+
+describe("a known email under a new user ID", () => {
+  const impostor = {
+    userId: "mallory",
+    encPublicKey: otherKey,
+    signPublicKey: otherKey,
+  };
+
+  it.each(["alice@example.com", " Alice@Example.COM "])("is changed: %s", async (email) => {
+    await contactStatus(alice);
+    expect(await contactStatus({ ...impostor, email })).toBe("changed");
+    expect(pinKind(impostor.userId)).toBeNull();
+  });
+
+  it("is also caught when the pinned email was written differently", async () => {
+    await contactStatus({ ...alice, email: " ALICE@example.com" });
+    expect(await contactStatus({ ...impostor, email: "alice@example.com" })).toBe("changed");
+  });
+
+  it("is caught when a pin without an email learns it later", async () => {
+    await contactStatus(alice);
+    expect(await contactStatus(impostor)).toBe("trusted");
+    expect(await contactStatus({ ...impostor, email: alice.email })).toBe("changed");
+    expect(pinnedEmail(impostor.userId)).toBeNull();
+  });
+
+  it("doesn't affect contacts with other emails", async () => {
+    await contactStatus(alice);
+    expect(await contactStatus({ ...impostor, email: "mallory@example.com" })).toBe("trusted");
+  });
+});
+
+describe("verification", () => {
+  it("upgrades a first-use pin", async () => {
+    await contactStatus(alice);
+    await verifyAlice();
+    expect(pinKind(alice.userId)).toBe("verified");
+    expect(await contactStatus(alice)).toBe("trusted");
+  });
+
+  it("is never downgraded by later use", async () => {
+    await verifyAlice();
+    await contactStatus(alice);
+    await contactStatus({ ...alice, email: "other@example.com" });
+    expect(pinKind(alice.userId)).toBe("verified");
+  });
+
+  it("counts pins from before kinds existed as verified", async () => {
+    stored.set(
+      ALICE_SLOT,
+      JSON.stringify({ email: alice.email, fingerprint: await aliceFingerprint() }),
+    );
+    expect(await contactStatus(alice)).toBe("trusted");
+    expect(pinKind(alice.userId)).toBe("verified");
+  });
+
+  it("shows an unknown kind as first-use", async () => {
+    stored.set(
+      ALICE_SLOT,
+      JSON.stringify({ email: alice.email, fingerprint: await aliceFingerprint(), kind: "x" }),
+    );
+    expect(pinKind(alice.userId)).toBe("first-use");
+  });
+});
+
+describe("damaged pins and storage", () => {
+  it.each(["not json", "null", "{}", '{"email":"alice@example.com"}', '{"email":1,"fingerprint":"F"}'])(
+    "blocks the contact for good, until site data is cleared: %s",
     async (damaged) => {
-      await pinAlice();
-      for (const key of stored.keys()) stored.set(key, damaged);
-      expect(await contactStatus(alice)).toBe("unverified");
+      stored.set(ALICE_SLOT, damaged);
+      expect(await contactStatus(alice)).toBe("changed");
+      await expect(verifyAlice()).rejects.toThrow("Contact key changed");
+      expect(await contactStatus(alice)).toBe("changed");
+      expect(stored.get(ALICE_SLOT)).toBe(damaged);
+      expect(pinKind(alice.userId)).toBeNull();
       expect(pinnedEmail(alice.userId)).toBeNull();
+
+      localStorage.clear();
+      expect(await contactStatus(alice)).toBe("trusted");
+      expect(pinKind(alice.userId)).toBe("first-use");
     },
   );
 
-  it("is unverified when storage can't be read", async () => {
-    await pinAlice();
+  it("doesn't trust anyone when storage can't be read", async () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {
         throw new Error("denied");
       },
     });
-    expect(await contactStatus(alice)).toBe("unverified");
+    await expect(contactStatus(alice)).rejects.toThrow("denied");
+    expect(pinKind(alice.userId)).toBeNull();
     expect(pinnedEmail(alice.userId)).toBeNull();
   });
 
-  it("rejects keys of the wrong length", async () => {
+  it("doesn't trust a new contact whose pin can't be saved", async () => {
+    vi.stubGlobal("localStorage", {
+      length: 0,
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("quota");
+      },
+    });
+    await expect(contactStatus(alice)).rejects.toThrow("quota");
+    await expect(verifyAlice()).rejects.toThrow("quota");
+  });
+});
+
+describe("input checks", () => {
+  it("rejects keys of the wrong length without pinning", async () => {
     await expect(
       contactStatus({ ...alice, signPublicKey: new Uint8Array(31) }),
     ).rejects.toThrow();
+    expect(stored.size).toBe(0);
   });
 
   it("throws when nobody is signed in", async () => {
     clearSession();
     await expect(contactStatus(alice)).rejects.toThrow("No active session");
   });
-});
 
-describe("pinContact", () => {
-  it("refuses to replace a different fingerprint and keeps the original", async () => {
-    await pinAlice();
-    const fake = await fingerprint(otherKey, otherKey);
-    expect(() =>
-      pinContact({ userId: alice.userId, email: "alice@example.com", fingerprint: fake }),
-    ).toThrow("Contact key changed");
-    expect(await contactStatus(alice)).toBe("trusted");
-  });
-
-  it("can pin the same fingerprint again", async () => {
-    await pinAlice();
-    await pinAlice();
-    expect(await contactStatus(alice)).toBe("trusted");
-  });
-
-  it("throws when the pin can't be saved", async () => {
-    vi.stubGlobal("localStorage", {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error("quota");
-      },
-    });
-    await expect(pinAlice()).rejects.toThrow("quota");
-  });
-});
-
-describe("pinnedEmail", () => {
-  it("returns the compared email, normalized like the server's", async () => {
-    expect(pinnedEmail(alice.userId)).toBeNull();
-    pinContact({ userId: alice.userId, email: " Alice@Example.com ", fingerprint: "F" });
-    expect(pinnedEmail(alice.userId)).toBe("alice@example.com");
+  it("normalizes emails like the server does", () => {
+    expect(normalizeEmail(" Alice@Example.com ")).toBe("alice@example.com");
   });
 });
