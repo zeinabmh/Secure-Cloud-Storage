@@ -8,9 +8,11 @@ import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import VerifySignerDialog from "@/components/VerifySignerDialog";
 import { pinKind, pinnedEmail } from "@/lib/crypto/contacts";
-import { downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import { downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item, type Progress } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
+import UploadProgress from "./UploadProgress";
+import ManageAccessDialog from "./ManageAccessDialog";
 
 type Entry=Row & {item:Item;labels?:Map<string,string>};
 const button="cursor-pointer rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface disabled:opacity-50 disabled:cursor-wait";
@@ -33,6 +35,9 @@ export default function FilesPage() {
   const [message,setMessage]=useState("Checking files…");
   const [verify,setVerify]=useState<Item|null>(null);
   const [sharing,setSharing]=useState<Item|null>(null);
+  const [managing,setManaging]=useState<string|null>(null);
+  const [progress,setProgress]=useState<Progress|null>(null);
+  const cancel=useRef<AbortController|null>(null);
 
   async function refresh(success="") {
     const run=++epoch.current;
@@ -81,12 +86,25 @@ export default function FilesPage() {
       await work();
       if(row) setMessage(success);
       else await refresh(success);
+      return true;
     } catch(error) {
       if(row && error instanceof IntegrityError) setRows(old=>old.map(r=>r.id===row.id?{...r,status:"Blocked",name:"Encrypted file"}:r));
       setMessage(errorText(error));
+      return false;
     } finally {setBusy(false);}
   }
 
+  async function uploadFile(file:File) {
+    cancel.current=new AbortController();
+    try {
+      await upload(file,setProgress,cancel.current.signal);
+      // Leave "Done" up briefly, unless another upload has started by then.
+      setTimeout(()=>setProgress(p=>p?.step==="done"?null:p),2000);
+    } catch(error) {setProgress(null);throw error;}
+  }
+
+  // Looked up again after every refresh: a second revoke needs the new version.
+  const managed=rows.find(r=>r.id===managing);
   return <main className="mx-auto min-h-screen max-w-7xl px-5 py-8 sm:px-12">
     <header className="flex flex-wrap items-center justify-between gap-5 border-b border-divider pb-6">
       <Link href="/files" className="font-bold tracking-tight"><span className="text-verified">◆</span> Secure Cloud Storage</Link>
@@ -102,13 +120,14 @@ export default function FilesPage() {
         <button className={button} disabled={busy} onClick={()=>{setBusy(true);void refresh();}}>Refresh</button>
         <input ref={input} hidden type="file" onChange={e=>{
           const f=e.target.files?.[0];e.target.value="";
-          if(f) void act("Encrypting and uploading…",()=>upload(f),"Upload complete.");
+          if(f) void act("Encrypting and uploading…",()=>uploadFile(f),"Upload complete.");
         }}/>
         <button className="cursor-pointer rounded-lg bg-accent px-5 py-3 font-semibold text-white hover:brightness-110 disabled:opacity-50"
           disabled={busy} onClick={()=>input.current?.click()}>＋ Upload file</button>
       </div>
     </div>
-    <p role="status" className="min-h-8 text-sm text-text-muted">{message}</p>
+    {progress ? <UploadProgress progress={progress} onCancel={()=>cancel.current?.abort()}/>
+      : <p role="status" className="min-h-8 text-sm text-text-muted">{message}</p>}
     <FileTable rows={rows} actions={r=>{
       const row=r as Entry;
       const item=row.item;
@@ -123,12 +142,7 @@ export default function FilesPage() {
         },"Download ready.",row)}>Download</button>
         {row.contact==="first-use" && <button className={button} disabled={busy} onClick={()=>setVerify(item)}>Compare fingerprint</button>}
         {signed && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
-        {signed && Array.from(row.labels??new Map<string,string>()).map(([userId,label])=>
-          <button key={userId} className={button+" text-blocked max-w-64 break-all"} disabled={busy} onClick={()=>{
-            if(window.confirm("Remove access for "+label+"? Previous downloads will remain readable.")){
-              void act("Creating a new encrypted version…",()=>revoke(item,userId),"Access removed.");
-            }
-          }}>Revoke {label}</button>)}
+        {signed && row.labels && <button className={button} disabled={busy} onClick={()=>setManaging(row.id)}>Manage access</button>}
       </div>;
     }}/>
     {!busy && !rows.length && !message && <div className="py-20 text-center">
@@ -143,5 +157,8 @@ export default function FilesPage() {
     {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
       setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
     }}/>}
+    {managed && <ManageAccessDialog people={managed.labels??new Map<string,string>()} busy={busy} message={message}
+      onClose={()=>setManaging(null)}
+      onRevoke={userId=>act("Creating a new encrypted version…",()=>revoke(managed.item,userId),"Access removed.")}/>}
   </main>;
 }

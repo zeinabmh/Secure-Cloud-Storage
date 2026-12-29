@@ -147,23 +147,36 @@ export async function openFile(item:Item) {
   }
 }
 
-export async function prepareVersion(blob:Blob, filename:string, fileId:string, version:number, recipients:Recipient[]) {
+export type Progress={step:"upload"|"sign"|"done";done:number;total:number};
+type OnProgress=(progress:Progress)=>void;
+
+export async function prepareVersion(blob:Blob, filename:string, fileId:string, version:number, recipients:Recipient[],
+  onProgress?:OnProgress, signal?:AbortSignal) {
   const me=getSession();
   const key=await generateFileKey();
   const chunks=await encryptFile(key,blob,fileId,version);
   const name=await encryptName(key,filename,fileId,version);
+  const uploadId=crypto.randomUUID();
+  const total=chunks.length;
+  const checkActive=()=>{
+    if(signal?.aborted) throw new ServiceError("Upload cancelled.");
+    if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
+  };
+  try {
+  onProgress?.({step:"upload",done:0,total});
+  for (const [index,chunk] of chunks.entries()) {
+    checkActive();
+    await request("chunks",{fileId,version,uploadId,index,...pack(chunk)});
+    onProgress?.({step:"upload",done:index+1,total});
+  }
+  checkActive();
+  onProgress?.({step:"sign",done:total,total});
   const data=await buildSignedData(chunks,fileId,version,me.userId,name);
   const signature=encode(await signFile(me.signPrivateKey,data));
   const access=await Promise.all(recipients.map(async ({userId,encPublicKey})=>{
     const grant=await wrapFileKey(key,encPublicKey,{fileId,version,userId});
     return encodeGrant({userId,...grant},encPublicKey,fileId,version);
   }));
-  const uploadId=crypto.randomUUID();
-  try {
-  for (const [index,chunk] of chunks.entries()) {
-    if(getSession()!==me) throw new ServiceError("Session changed. Sign in again.");
-    await request("chunks",{fileId,version,uploadId,index,...pack(chunk)});
-  }
   return {fileId,version,uploadId,size:blob.size,access,encName:pack(name),signature};
   } catch(error) {
     await discard(uploadId);
@@ -181,10 +194,12 @@ async function commitUpload(path:string,doc:{uploadId:string}) {
   catch(error) {await discard(doc.uploadId);throw error;}
 }
 
-export async function upload(file:File) {
+export async function upload(file:File, onProgress?:OnProgress, signal?:AbortSignal) {
   const me=getSession();
-  const doc=await prepareVersion(file,file.name,crypto.randomUUID(),1,[me]);
+  let total=1;
+  const doc=await prepareVersion(file,file.name,crypto.randomUUID(),1,[me],p=>{total=p.total;onProgress?.(p);},signal);
   await commitUpload("files",doc);
+  onProgress?.({step:"done",done:total,total});
 }
 
 export async function revokeLabels(item:Item) {
