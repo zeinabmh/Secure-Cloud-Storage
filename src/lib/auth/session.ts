@@ -49,15 +49,23 @@ export async function requireSession(): Promise<{ userId: string } | null> {
  * `sessions` collection (backup, misconfigured access, etc.) can't be
  * replayed as a working cookie, only the hash of something you'd still need
  * to already possess. Route Handler only (writes the response cookie).
+ *
+ * Replaces the session this browser already had, if any. Its cookie is about
+ * to be overwritten, so sign-out could never delete that row and its token
+ * would stay valid until it expired. Call this only once the user is
+ * authenticated. Sessions on other devices are not affected.
  */
 export async function createSession(userId: string): Promise<void> {
   const token = randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
 
   const sessions = await getSessionsCollection();
+  const cookieStore = await cookies();
+  const previousToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (previousToken) await sessions.deleteOne({ _id: hashToken(previousToken) });
+
   await sessions.insertOne({ _id: hashToken(token), userId, expiresAt });
 
-  const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true, // never readable from client-side JS
     secure: true, // only sent over HTTPS (and localhost, which browsers treat as secure)

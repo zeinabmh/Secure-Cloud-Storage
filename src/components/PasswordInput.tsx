@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 type PasswordInputProps = {
   id: string;
@@ -23,6 +23,11 @@ export default function PasswordInput({
   className = "",
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
+
+  // Hidden pages keep their state, so "Show" would still be on for the next visit.
+  useLayoutEffect(() => {
+    return () => setVisible(false);
+  }, []);
 
   return (
     <div className="relative">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import AuthBrandPanel from "@/components/AuthBrandPanel";
@@ -26,6 +26,17 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Next.js hides this page instead of unmounting it (cacheComponents), so state
+  // would outlive the visit. This cleanup runs when the page is hidden.
+  useLayoutEffect(() => {
+    return () => {
+      setEmail("");
+      setPassword("");
+      setIsSubmitting(false);
+      setError(null);
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -121,6 +132,8 @@ export default function RegisterPage() {
         signPublicKey: signKeyPair.publicKey,
       });
 
+      setPassword("");
+      setIsSubmitting(false);
       router.push("/files");
     } catch {
       setError("Registration failed. Please try again.");

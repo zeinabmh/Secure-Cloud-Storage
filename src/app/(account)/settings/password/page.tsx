@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import AuthBrandPanel from "@/components/AuthBrandPanel";
 import PasswordInput from "@/components/PasswordInput";
 import { deriveKeys, generateSalt } from "@/lib/crypto/kdf";
@@ -111,6 +111,19 @@ export default function ChangePasswordPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDone, setIsDone] = useState(false);
+
+  // Next.js hides this page instead of unmounting it (cacheComponents), so state
+  // would outlive the visit. This cleanup runs when the page is hidden.
+  useLayoutEffect(() => {
+    return () => {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setIsSubmitting(false);
+      setError(null);
+      setIsDone(false);
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
