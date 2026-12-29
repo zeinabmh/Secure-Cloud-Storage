@@ -467,3 +467,7 @@ unverified" decisions in "Stage 3 (Zee) — remembering verified contacts".
 - Change a pinned user's public key in MongoDB. Their files should be Blocked,
   and sharing with them and revoking someone else's access should be refused.
 - Read `docs/file-protection.md`: it still describes the old rule (Partner's file).
+
+## Hanan - TOFU documentation review
+
+Codex reviewed the merged contact changes and revised docs/file-protection.md to describe first-use trust, optional verification, member privacy and revocation. The default suite passed 136 tests and skipped the opt-in Atlas test. Verify the two contact labels and the separate file status labels during the two-profile demonstration.
