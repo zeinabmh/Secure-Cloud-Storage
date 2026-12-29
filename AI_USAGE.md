@@ -471,3 +471,93 @@ unverified" decisions in "Stage 3 (Zee) — remembering verified contacts".
 ## Hanan - TOFU documentation review
 
 Codex reviewed the merged contact changes and revised docs/file-protection.md to describe first-use trust, optional verification, member privacy and revocation. The default suite passed 136 tests and skipped the opt-in Atlas test. Verify the two contact labels and the separate file status labels during the two-profile demonstration.
+
+## Upload progress bar (Zee)
+
+**What AI helped with:** Claude planned and wrote the progress bar and Cancel
+button on `/files`, with unit tests and a check in Chrome using one throwaway
+account (deleted afterwards). Zee approved the plan, including the edits to
+Partner's files, and asked for the revoke test.
+
+**New files:**
+- `src/app/files/UploadProgress.tsx`: the bar, step text and Cancel button
+- `tests/files/upload-progress.test.ts`: 7 tests
+
+**Lines changed in Partner's files (Partner should review):**
+
+`src/lib/files/client.ts`
+- 150-151 (new): `Progress` and `OnProgress` types
+- 153-154: `prepareVersion` takes an optional progress callback and `AbortSignal`
+- 159 (moved up): `uploadId`
+- 160-164 (new): `total`, and `checkActive`, which stops if the upload was
+  cancelled or the session changed
+- 165-171 (moved up): the `try` and the chunk loop. New in it: 166 and 170
+  report progress, and 168 replaces the old session check
+- 172-173 (new): checks again after the last chunk, then reports "Signing"
+- 174-179 (same code, now after the loop): signed data, signature and grants
+- 197: `upload` takes the same two optional arguments
+- 199-200: remembers the total and passes the callback and signal on
+- 202 (new): reports "Done" after the file is published
+
+`src/app/files/page.tsx`
+- 11, 14: imports
+- 39-40 (new): progress state and the `AbortController`
+- 97-104 (new): `uploadFile`, which runs the upload and clears the bar
+- 123: calls `uploadFile` instead of `upload`
+- 129-130: shows the bar instead of the status text during an upload
+
+**Security decisions to be able to explain:**
+- **No crypto changed.** Chunks, IVs, AAD and the signed data are built by the
+  same code. Only the moment of signing moved, from before the upload to after
+  it. The server still publishes nothing until it gets the signed file record.
+- **The session is checked again before signing.** Signing now happens after a
+  possibly long upload, so another account could have signed in meanwhile.
+- **Revoke shares this code.** Its check of the remaining members' keys still
+  runs before `prepareVersion`, so a changed key means no chunk is sent.
+- **Cancel lets the current chunk finish, then cleans up.** If the request were
+  cut off, the server could save that chunk after the cleanup ran.
+- **Cancel stops working at "Signing"**, because the file is being published.
+
+**Known limitations:**
+- The whole file is encrypted before the first chunk is sent, so the bar mostly
+  measures uploading.
+- "Signing" also covers the server publishing the file. With a slow connection
+  to Atlas this took about 25 seconds for 4 MB.
+- If the cleanup request fails (offline, signed out), the staged chunks stay
+  until they expire after about an hour. They are encrypted.
+- Revoke uploads a new version too, but doesn't show the bar.
+
+**What to verify:**
+- Upload a file of a few MB: the bar moves per chunk, then "Signing", "Done".
+  Download it and compare it with the original.
+- Cancel halfway: "Upload cancelled." appears, the file isn't in the list, and
+  `pendingChunks` has no chunks from you.
+
+## Manage access modal (Zee)
+
+**What AI helped with:** Claude planned and built a modal that replaces the row
+of "Revoke" buttons on `/files`, and checked it in Chrome with three throwaway
+accounts (deleted afterwards). Zee approved the plan. This is a UI change only:
+`revoke()`, its TOFU key check, the API and the crypto are unchanged.
+
+**New file:** `src/app/files/ManageAccessDialog.tsx`
+
+**Lines changed in Partner's `src/app/files/page.tsx` (Partner should review):**
+- 15: import
+- 38 (new): which file's modal is open
+- 89, 93 (new): `act` returns whether it succeeded
+- 106-107 (new): finds that file in the current list
+- 145: "Manage access" button instead of one "Revoke" button per person
+- 160-162 (new): shows the modal and calls `revoke` as before
+
+**To be able to explain:**
+- **A second revoke uses the refreshed file.** Each revoke creates a new version,
+  so the old one would be rejected.
+- **A person leaves the list only after their revoke succeeded.**
+- **Emails come from this browser's pins, not from the server.** Someone who
+  isn't pinned in this browser shows as a key fingerprint, as before.
+
+**What to verify:**
+- Share a file with two people and revoke both without closing the modal.
+- Change one person's public key in MongoDB, refresh and revoke the other one.
+  The error should show in the modal and both should stay listed.
