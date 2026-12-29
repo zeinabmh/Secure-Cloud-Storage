@@ -401,3 +401,69 @@ Partner files were touched.
 Codex updated the Files page, FileTable and lib/files/client.ts to distinguish signed metadata from verified downloads and retain integrity warnings by user, file and version. It added a tampered-content case in tests/attacks/pinned-files.test.ts, exercised the GET route with mocked session and database in tests/attacks/revoked-reader.test.ts, and corrected the sharing endpoint in CLAUDE.md.
 
 119 default tests passed. TypeScript and ESLint passed. The opt-in Atlas test was skipped. Manually verify the labels before and after download and confirm that a failed download remains blocked after a browser reload. Repeat the revoked-reader scenario with two real sessions.
+
+## Trust on first use (Zee)
+
+**What AI helped with:** Claude planned and wrote the switch from "compare
+fingerprints before the first use" to trust on first use (TOFU), with unit
+tests. Zee decided on TOFU, approved the plan, and added the email
+normalization, the check before a revoke and the damaged-pin rule. This replaces
+the "Pin only after a comparison" and "missing, damaged or unreadable pin means
+unverified" decisions in "Stage 3 (Zee) — remembering verified contacts".
+
+**Files touched (Zee):**
+- `src/lib/crypto/contacts.ts`
+- `src/components/ShareDialog.tsx`, `VerifySignerDialog.tsx`, `FingerprintCheck.tsx`
+- `tests/crypto/contacts.test.ts`, `CLAUDE.md`, this file
+
+**Partner's files touched (Zee approved; Partner should review):**
+- `src/lib/files/client.ts`: passes the owner's email to `contactStatus`, and
+  checks the remaining users before a revoke
+- `src/app/api/files/route.ts`: also sends the owner each member's email and
+  current public keys, which that check needs
+- `src/app/files/page.tsx`, `FileTable.tsx`: contact label, optional "Compare
+  fingerprint" button, no more "Signer not verified"
+- `tests/attacks/pinned-files.test.ts`: the old rule replaced, revoke tests added
+- `tests/attacks/file-routes.test.ts`: a reader who isn't the owner gets no member emails or keys
+
+**Security decisions to be able to explain:**
+- **Why TOFU:** usability. SSH, Signal and WhatsApp work this way too. A
+  required comparison gets ticked without comparing, which protects nobody. TOFU
+  protects every contact after the first use, with no effort.
+- **Comparing stays optional and is recorded.** A pin is "first-use" or
+  "verified", so the app never claims a check that didn't happen. A verified pin
+  never goes back to first-use.
+- **A changed key can't be accepted.** Signal allows it because people reinstall
+  the app. Here keys never change, not even with the password.
+- **A new user ID with a known email is "changed".** Otherwise the server could
+  avoid the check by inventing a new user with Alice's email and its own keys.
+- **A lookup must return the person who was typed.** If the returned user is
+  pinned under another email, sharing is refused.
+- **Emails are trimmed and lowercased** before they are pinned or compared, so
+  "Alice@Example.com " can't pass as a different contact.
+- **A revoke checks everyone who keeps access first.** If a key changed, it stops
+  before uploading anything. The person with the changed key can still be removed.
+- **If the browser can't save a pin, nobody new is trusted.** Without a saved
+  pin, a later change would go unnoticed.
+
+**Known limitations:**
+- **A server that is malicious at the very first contact can hand out its own
+  key.** Only comparing fingerprints reveals it. If users don't compare, they
+  aren't protected against this.
+- Every new browser, and clearing site data, is a first contact again.
+- **A damaged pin blocks that contact for good. The only reset is clearing the
+  site's data in the browser**, which also forgets every other pin, the rollback
+  history and the remembered "Blocked" files.
+- Looking someone up in the share dialog already pins them, even without sharing.
+- Deleting an account in MongoDB and registering the same email again shows as
+  "changed" in browsers that knew it. Use new emails in demos.
+- If two people with access both have changed keys, neither can be removed,
+  because each one blocks removing the other.
+
+**What to verify:**
+- Share without comparing, and open the file as the recipient. Both should say
+  the contact is known, not verified. Then compare and check that it says
+  "Verified contact", also after a reload.
+- Change a pinned user's public key in MongoDB. Their files should be Blocked,
+  and sharing with them and revoking someone else's access should be refused.
+- Read `docs/file-protection.md`: it still describes the old rule (Partner's file).

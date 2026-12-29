@@ -7,7 +7,7 @@ import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession"
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import VerifySignerDialog from "@/components/VerifySignerDialog";
-import { pinnedEmail } from "@/lib/crypto/contacts";
+import { pinKind, pinnedEmail } from "@/lib/crypto/contacts";
 import { downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
@@ -47,10 +47,10 @@ export default function FilesPage() {
       for(const row of entries) {
         if(run!==epoch.current) return;
         let labels:Map<string,string>|undefined;
-        let name="Encrypted file", status:Row["status"]="Blocked";
+        let name="Encrypted file", status:Row["status"]="Blocked", contact:Row["contact"]=null;
         try {
           const trust=await signerStatus(row.item);
-          if(trust==="unverified") status="Signer not verified";
+          if(trust==="trusted") contact=pinKind(row.item.ownerId);
           if(trust==="trusted" && downloadBlocked(me.userId,row.item)) status="Blocked";
           else if(trust==="trusted" && !row.item.hashes) status="Download to verify";
           else if(trust==="trusted" && row.item.hashes) {
@@ -60,7 +60,9 @@ export default function FilesPage() {
           }
         } catch(error) { status=error instanceof IntegrityError?"Blocked":"Unavailable"; }
         if(run!==epoch.current) return;
-        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status,labels}:r));
+        // The first check pins a new owner, so their email is only known now.
+        const owner=row.item.ownerId===me.userId?"You":pinnedEmail(row.item.ownerId) ?? "Unknown signer";
+        setRows(old=>old.map(r=>r.id===row.id?{...r,name,status,labels,owner,contact}:r));
       }
       setMessage(success);
     } catch(error) {
@@ -110,8 +112,6 @@ export default function FilesPage() {
     <FileTable rows={rows} actions={r=>{
       const row=r as Entry;
       const item=row.item;
-      if(row.status==="Signer not verified") return <button className={button} disabled={busy}
-        onClick={()=>setVerify(item)}>Compare fingerprint</button>;
       const signed=row.status==="Signature valid" || row.status==="Verified";
       if(!signed && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
@@ -121,6 +121,7 @@ export default function FilesPage() {
           save(blob,filename);
           setRows(old=>old.map(r=>r.id===row.id?{...r,labels,name:filename,status:"Verified"}:r));
         },"Download ready.",row)}>Download</button>
+        {row.contact==="first-use" && <button className={button} disabled={busy} onClick={()=>setVerify(item)}>Compare fingerprint</button>}
         {signed && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
         {signed && Array.from(row.labels??new Map<string,string>()).map(([userId,label])=>
           <button key={userId} className={button+" text-blocked max-w-64 break-all"} disabled={busy} onClick={()=>{
@@ -135,7 +136,10 @@ export default function FilesPage() {
     </div>}
     {verify && <VerifySignerDialog owner={{userId:verify.ownerId,email:verify.ownerEmail,
       encPublicKey:verify.encPublicKey,signPublicKey:verify.signPublicKey}}
-      onClose={()=>setVerify(null)} onVerified={()=>{setVerify(null);setBusy(true);void refresh();}}/>}
+      onClose={()=>setVerify(null)} onVerified={()=>{
+        const {ownerId}=verify;setVerify(null);
+        setRows(old=>old.map(r=>r.item.ownerId===ownerId?{...r,contact:pinKind(ownerId)}:r));
+      }}/>}
     {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
       setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
     }}/>}

@@ -12,7 +12,8 @@ type Packed={iv:string;ct:string};
 export type Item={
   fileId:string; version:number; ownerId:string; ownerEmail:string; encPublicKey:string; signPublicKey:string;
   hashes?:string[]; size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
-  members:{userId:string;proof:string;encPublicKey:string}[];
+  members:{userId:string;proof:string;encPublicKey:string;
+    account?:{email:string;encPublicKey:string;signPublicKey:string}}[];
   wrapped:{iv:string;wrappedKey:string;ephPub:string};
 };
 export type Recipient={userId:string;encPublicKey:CryptoKey};
@@ -73,7 +74,8 @@ export function remember(storage:Storage, user:string, fileId:string, version:nu
 
 export async function signerStatus(item:Item) {
   if(item.ownerId===getSession().userId) return "trusted";
-  return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),signPublicKey:decode(item.signPublicKey)});
+  return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),
+    signPublicKey:decode(item.signPublicKey),email:item.ownerEmail});
 }
 
 async function readFile(item:Item, preview:boolean) {
@@ -201,10 +203,23 @@ export async function revokeLabels(item:Item) {
   return labels;
 }
 
+// Stop a rotation if anyone who keeps access has different keys than the ones pinned.
+async function checkRemaining(item:Item,removed:string) {
+  const me=getSession();
+  for(const {userId,encPublicKey,account} of item.members) {
+    if(userId===me.userId || userId===removed) continue;
+    const status=account && account.encPublicKey===encPublicKey ? await contactStatus({userId,email:account.email,
+      encPublicKey:decode(account.encPublicKey),signPublicKey:decode(account.signPublicKey)}) : "changed";
+    if(status==="changed") throw new ServiceError("The key of "+(pinnedEmail(userId) ?? "another person with access")+
+      " has changed. Nothing was changed and no access was removed. Remove that person first.");
+  }
+}
+
 export async function revoke(item:Item,removed:string) {
   await revokeLabels(item);
   const me=getSession();
   check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
+  await checkRemaining(item,removed);
   const {blob,filename}=await openFile(item);
   const recipients:Recipient[]=[me];
   for(const m of item.members) {

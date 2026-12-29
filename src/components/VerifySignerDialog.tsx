@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import FingerprintCheck from "@/components/FingerprintCheck";
 import { decodeB64 } from "@/lib/auth/browserBinary";
-import { contactStatus, pinContact, type Contact } from "@/lib/crypto/contacts";
+import { contactStatus, pinContact, pinnedEmail, type Contact } from "@/lib/crypto/contacts";
 import { fingerprint } from "@/lib/crypto/fingerprint";
 
 interface VerifySignerDialogProps {
@@ -13,17 +13,20 @@ interface VerifySignerDialogProps {
    * ones that have to be compared.
    */
   owner: { userId: string; email: string; encPublicKey: string; signPublicKey: string };
-  /** Called after the owner is pinned. Check the file again; it isn't verified yet. */
+  /** Called after the owner's pin became "verified". Says nothing about file contents. */
   onVerified: () => void;
   onClose: () => void;
 }
 
-/** Render it only while it should be open: it opens itself on mount. */
+/**
+ * Optional: upgrades a file owner from "known" to "verified". Files from known
+ * contacts open without it. Render it only while it should be open: it opens
+ * itself on mount.
+ */
 export default function VerifySignerDialog({ owner, onVerified, onClose }: VerifySignerDialogProps) {
   const { userId, email, encPublicKey, signPublicKey } = owner;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [contact, setContact] = useState<Contact | null>(null);
-  const [isMatchConfirmed, setIsMatchConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,16 +43,26 @@ export default function VerifySignerDialog({ owner, onVerified, onClose }: Verif
       try {
         const encRaw = decodeB64(encPublicKey);
         const signRaw = decodeB64(signPublicKey);
-        const status = await contactStatus({ userId, encPublicKey: encRaw, signPublicKey: signRaw });
+        const status = await contactStatus({
+          userId,
+          encPublicKey: encRaw,
+          signPublicKey: signRaw,
+          email,
+        });
         if (status === "changed") problem = "This contact's key has changed. Don't trust this file.";
-        else loaded = { userId, email, fingerprint: await fingerprint(encRaw, signRaw) };
+        else {
+          loaded = {
+            userId,
+            // The remembered email, because the server's could name someone else.
+            email: pinnedEmail(userId) ?? email,
+            fingerprint: await fingerprint(encRaw, signRaw),
+          };
+        }
       } catch {
         problem = "Couldn't read this signer's keys.";
       }
       if (!isCurrent) return;
-      // Set together, so a tick can never carry over to a different signer.
       setContact(loaded);
-      setIsMatchConfirmed(false);
       setError(problem);
     }
     void load();
@@ -58,12 +71,12 @@ export default function VerifySignerDialog({ owner, onVerified, onClose }: Verif
     };
   }, [userId, email, encPublicKey, signPublicKey]);
 
-  function handleTrust() {
-    if (!contact || !isMatchConfirmed) return;
+  function handleMatch() {
+    if (!contact) return;
     try {
       pinContact(contact);
     } catch {
-      setError("Couldn't save this contact, so the signer isn't trusted yet.");
+      setError("Couldn't mark this contact as verified.");
       return;
     }
     onVerified();
@@ -86,15 +99,14 @@ export default function VerifySignerDialog({ owner, onVerified, onClose }: Verif
       {contact && (
         <>
           <p className="text-sm text-text-muted">
-            You haven&apos;t compared this person&apos;s fingerprint in this browser, so we can&apos;t
-            tell yet whether the file is really from them.
+            This is optional. This browser remembers this person&apos;s key and blocks their files if
+            it changes. Comparing fingerprints also confirms the key was theirs from the start.
           </p>
           <FingerprintCheck
             email={contact.email}
             fingerprint={contact.fingerprint}
             mismatchAdvice="don't trust this file"
-            isConfirmed={isMatchConfirmed}
-            onConfirmedChange={setIsMatchConfirmed}
+            onMatch={handleMatch}
           />
         </>
       )}
@@ -111,15 +123,7 @@ export default function VerifySignerDialog({ owner, onVerified, onClose }: Verif
           onClick={onClose}
           className="h-12 rounded-lg border-2 border-border bg-surface px-5 font-bold"
         >
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={!contact || !isMatchConfirmed}
-          onClick={handleTrust}
-          className="h-12 rounded-lg bg-accent px-6 font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          Trust this signer
+          Close
         </button>
       </div>
     </dialog>
