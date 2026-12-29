@@ -7,7 +7,11 @@ import AuthBrandPanel from "@/components/AuthBrandPanel";
 import PasswordInput from "@/components/PasswordInput";
 import { deriveKeys } from "@/lib/crypto/kdf";
 import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
-import { assertKeyPairsMatch, setSession, unlockPrivateKey } from "@/lib/crypto/keystore";
+import {
+  assertKeyPairsMatch,
+  setSession,
+  unlockPrivateKey,
+} from "@/lib/crypto/keystore";
 import { decodeB64, encodeB64 } from "@/lib/auth/browserBinary";
 import { sanitizeReturnTo } from "@/lib/auth/returnTo";
 
@@ -87,7 +91,9 @@ function LoginForm() {
       });
 
       if (!loginResponse.ok) {
-        const body = (await loginResponse.json().catch(() => ({}))) as { error?: string };
+        const body = (await loginResponse.json().catch(() => ({}))) as {
+          error?: string;
+        };
         setError(body.error ?? "Invalid email or password.");
         setIsSubmitting(false);
         return;
@@ -95,8 +101,14 @@ function LoginForm() {
 
       const data = (await loginResponse.json()) as LoginResponse;
 
-      const encPublicKey = await importPublicKeyRaw(decodeB64(data.encPublicKey), "X25519");
-      const signPublicKey = await importPublicKeyRaw(decodeB64(data.signPublicKey), "Ed25519");
+      const encPublicKey = await importPublicKeyRaw(
+        decodeB64(data.encPublicKey),
+        "X25519",
+      );
+      const signPublicKey = await importPublicKeyRaw(
+        decodeB64(data.signPublicKey),
+        "Ed25519",
+      );
 
       const encPrivateKey = await unlockPrivateKey(
         {
@@ -134,9 +146,8 @@ function LoginForm() {
       setIsSubmitting(false);
       router.push(returnTo);
     } catch {
-      // Covers a tampered/corrupted locked key (unlockPrivateKey throws) the
-      // same way as a plain wrong-password case — same generic message,
-      // same as CLAUDE.md's rule for the server side of this flow.
+      // A tampered/corrupted locked key fails the same way as a wrong password:
+      // same generic message, matching the server side of this flow.
       setError("Invalid email or password.");
       setIsSubmitting(false);
     }
@@ -153,7 +164,8 @@ function LoginForm() {
           </h1>
           {isUnlock ? (
             <p className="mb-6 text-sm text-text-muted">
-              You&apos;re still signed in, but your keys aren&apos;t in memory after a refresh.
+              You&apos;re still signed in, but your keys aren&apos;t in memory
+              after a refresh.
             </p>
           ) : (
             <div className="mb-6" />
@@ -186,7 +198,10 @@ function LoginForm() {
           />
 
           {error && (
-            <p role="alert" className="mb-6 mt-6 text-sm font-bold text-blocked">
+            <p
+              role="alert"
+              className="mb-6 mt-6 text-sm font-bold text-blocked"
+            >
               {error}
             </p>
           )}
@@ -199,20 +214,12 @@ function LoginForm() {
             {isSubmitting ? "Signing in…" : "Sign in"}
           </button>
 
-          {/* Recovery key is future work per CLAUDE.md — button shown but
-              disabled, with a native-title "Coming soon" tooltip. */}
-          <button
-            type="button"
-            disabled
-            title="Coming soon"
-            className="mt-4 h-14 w-full cursor-not-allowed rounded-lg border-2 border-border bg-surface font-bold text-text"
-          >
-            Use my recovery key
-          </button>
-
           <p className="mt-10 text-center text-sm text-text-muted">
             Don&apos;t have an account?{" "}
-            <Link href="/register" className="font-bold text-text hover:underline">
+            <Link
+              href="/register"
+              className="font-bold text-text hover:underline"
+            >
               Register
             </Link>
           </p>
