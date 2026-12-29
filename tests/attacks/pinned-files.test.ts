@@ -1,10 +1,10 @@
-﻿import { it, vi, expect, afterEach } from "vitest";
+import { it, vi, expect, afterEach } from "vitest";
 import { generateUserKeyPairs, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { getSession, setSession, clearSession } from "@/lib/crypto/keystore";
 import { contactStatus, pinContact } from "@/lib/crypto/contacts";
 import { fingerprint } from "@/lib/crypto/fingerprint";
 import { encodeB64,decodeB64 } from "@/lib/auth/browserBinary";
-import { prepareVersion,openFile,listName,revoke,revokeLabels,signerStatus, type Item } from "@/lib/files/client";
+import { prepareVersion,downloadBlocked,openFile,listName,revoke,revokeLabels,signerStatus, type Item } from "@/lib/files/client";
 import { unwrapFileKey } from "@/lib/crypto/wrap";
 import { decryptFile } from "@/lib/crypto/symmetric";
 
@@ -68,6 +68,20 @@ it("checks signed names locally and retrieves contents only on demand",async()=>
   expect(fetcher).toHaveBeenCalledTimes(1);
   await expect(openFile({...item,version:2})).rejects.toThrow();
 });
+it("retains an integrity failure across metadata refresh for only this reader and version",async()=>{
+  const {item,trust,reader,owner,chunks}=await setup();
+  await trust();
+  const bytes=decodeB64(chunks[0].ct);
+  bytes[0]^=1;
+  chunks[0].ct=encodeB64(bytes);
+  await expect(openFile(item)).rejects.toThrow();
+  expect(await listName(item)).toBe("file.txt");
+  expect(downloadBlocked(reader.userId,structuredClone(item))).toBe(true);
+  expect(downloadBlocked(owner.userId,item)).toBe(false);
+  expect(downloadBlocked(reader.userId,{...item,version:2})).toBe(false);
+  expect(localStorage.getItem("blocked-v1:"+JSON.stringify([reader.userId,item.fileId,1]))).toBe("1");
+});
+
 it("checks even the removed grant and shows the pinned recipient",async()=>{
   const {item,owner,reader,doc,fetcher}=await setup();
   setSession(owner);

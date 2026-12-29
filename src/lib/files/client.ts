@@ -116,10 +116,33 @@ export async function listName(item:Item) {
   return (await readFile(item,true)).filename;
 }
 
+// Record only a failed check, never a permanent claim that content is valid.
+const failedChecks = new Set<string>();
+function failureSlot(userId:string,item:Item) {
+  return "blocked-v1:"+JSON.stringify([userId,item.fileId,item.version]);
+}
+
+export function downloadBlocked(userId:string,item:Item) {
+  const slot=failureSlot(userId,item);
+  try { return failedChecks.has(slot) || localStorage.getItem(slot)==="1"; }
+  catch { return failedChecks.has(slot); }
+}
+
 export async function openFile(item:Item) {
-  const {blob,filename}=await readFile(item,false);
-  check(blob);
-  return {blob,filename};
+  const slot=failureSlot(getSession().userId,item);
+  try {
+    const {blob,filename}=await readFile(item,false);
+    check(blob);
+    failedChecks.delete(slot);
+    try { localStorage.removeItem(slot); } catch { /* Storage may be disabled. */ }
+    return {blob,filename};
+  } catch(error) {
+    if(error instanceof IntegrityError) {
+      failedChecks.add(slot);
+      try { localStorage.setItem(slot,"1"); } catch { /* Keep the in-memory warning. */ }
+    }
+    throw error;
+  }
 }
 
 export async function prepareVersion(blob:Blob, filename:string, fileId:string, version:number, recipients:Recipient[]) {
