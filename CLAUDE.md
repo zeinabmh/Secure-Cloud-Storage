@@ -28,7 +28,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
   - `wrap.ts`: ECIES file-key wrapping: ephemeral X25519 key pair, ECDH, HKDF (info "file-key-wrap-v1", salt = ephemeral public key + recipient public key), AES-GCM
   - `share.ts`: re-wraps a file key for a recipient (unwrap with own keys, wrap with theirs)
   - `aad.ts`: one helper that builds AAD bytes, used by both encrypt and decrypt
-- `src/app/api/` holds server routes: auth, files, chunks, share, revoke. They never decrypt anything.
+- `src/app/api/` holds server routes: auth, users, files, chunks and revoke. Sharing uses `PATCH /api/files`. The server never decrypts files.
 - Server checks login by comparing SHA-256(authKey) with the stored hash.
 
 ## Data model (MongoDB)
@@ -66,7 +66,7 @@ Match the mockups in `design/` (`login.png`, `files.png`). Dark UI with one vivi
 - Status: "Verified" in light purple `#E07BFF` with a check icon, "Blocked" in coral `#F0806A` with a warning icon
 - Typography: heavy, tight grotesque for headings (use Geist from Next.js unless told otherwise), bold labels
 - Login: split screen. Left half is purple with the white "Secure Cloud Storage" wordmark at top and a dark envelope with a purple wax seal and keyhole at the bottom (build it in SVG). Right half is the sign-in form: Email, Password, purple "Sign in" button, outlined "Use my recovery key" button.
-- Files page: table with columns Name, Signed by, Size, Changed, Check. "Verified" means the signature and version checks passed. "Blocked" means a signature or GCM check failed.
+- Files page: table with columns Name, Signed by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes.
 - Recovery key is future work: show the button but disabled, with a "Coming soon" tooltip.
 
 ## Team and ownership

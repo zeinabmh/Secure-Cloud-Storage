@@ -395,3 +395,9 @@ Partner files were touched.
   leave each form half filled and check that it is empty when you come back.
 - Refresh `/files`, unlock, sign out, and check that this browser's session is
   gone from the `sessions` collection.
+
+## Hanan - download verification and revoked-reader follow-up
+
+Codex updated the Files page, FileTable and lib/files/client.ts to distinguish signed metadata from verified downloads and retain integrity warnings by user, file and version. It added a tampered-content case in tests/attacks/pinned-files.test.ts, exercised the GET route with mocked session and database in tests/attacks/revoked-reader.test.ts, and corrected the sharing endpoint in CLAUDE.md.
+
+119 default tests passed. TypeScript and ESLint passed. The opt-in Atlas test was skipped. Manually verify the labels before and after download and confirm that a failed download remains blocked after a browser reload. Repeat the revoked-reader scenario with two real sessions.

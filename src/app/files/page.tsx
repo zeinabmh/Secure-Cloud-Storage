@@ -8,7 +8,7 @@ import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import VerifySignerDialog from "@/components/VerifySignerDialog";
 import { pinnedEmail } from "@/lib/crypto/contacts";
-import { IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
+import { downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 
@@ -51,11 +51,12 @@ export default function FilesPage() {
         try {
           const trust=await signerStatus(row.item);
           if(trust==="unverified") status="Signer not verified";
-          if(trust==="trusted" && !row.item.hashes) status="Download to verify";
-          if(trust==="trusted" && row.item.hashes) {
+          if(trust==="trusted" && downloadBlocked(me.userId,row.item)) status="Blocked";
+          else if(trust==="trusted" && !row.item.hashes) status="Download to verify";
+          else if(trust==="trusted" && row.item.hashes) {
             name=await listName(row.item);
             if(row.item.ownerId===me.userId) labels=await revokeLabels(row.item);
-            status="Verified";
+            status="Signature valid";
           }
         } catch(error) { status=error instanceof IntegrityError?"Blocked":"Unavailable"; }
         if(run!==epoch.current) return;
@@ -111,7 +112,8 @@ export default function FilesPage() {
       const item=row.item;
       if(row.status==="Signer not verified") return <button className={button} disabled={busy}
         onClick={()=>setVerify(item)}>Compare fingerprint</button>;
-      if(row.status!=="Verified" && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
+      const signed=row.status==="Signature valid" || row.status==="Verified";
+      if(!signed && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
         <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
           const {blob,filename}=await openFile(item);
@@ -119,8 +121,8 @@ export default function FilesPage() {
           save(blob,filename);
           setRows(old=>old.map(r=>r.id===row.id?{...r,labels,name:filename,status:"Verified"}:r));
         },"Download ready.",row)}>Download</button>
-        {row.status==="Verified" && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
-        {row.status==="Verified" && Array.from(row.labels??new Map<string,string>()).map(([userId,label])=>
+        {signed && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
+        {signed && Array.from(row.labels??new Map<string,string>()).map(([userId,label])=>
           <button key={userId} className={button+" text-blocked max-w-64 break-all"} disabled={busy} onClick={()=>{
             if(window.confirm("Remove access for "+label+"? Previous downloads will remain readable.")){
               void act("Creating a new encrypted version…",()=>revoke(item,userId),"Access removed.");
