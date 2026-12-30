@@ -1,5 +1,6 @@
 import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
-import { contactStatus, pinnedEmail } from "@/lib/crypto/contacts";
+import { contactStatus, NOT_CERTIFIED, pinnedEmail } from "@/lib/crypto/contacts";
+import type { Certificate } from "@/lib/crypto/certificate";
 import { getSession } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
@@ -11,9 +12,10 @@ import type { ShareRecipient } from "@/components/ShareDialog";
 type Packed={iv:string;ct:string};
 export type Item={
   fileId:string; version:number; ownerId:string; ownerEmail:string; encPublicKey:string; signPublicKey:string;
+  ownerCertificate?:Certificate|null;
   hashes?:string[]; size:number; totalChunks:number; changedAt:string; signature:string; encName:Packed;
   members:{userId:string;proof:string;encPublicKey:string;
-    account?:{email:string;encPublicKey:string;signPublicKey:string}}[];
+    account?:{email:string;encPublicKey:string;signPublicKey:string;certificate?:Certificate|null}}[];
   wrapped:{iv:string;wrappedKey:string;ephPub:string};
 };
 export type Recipient={userId:string;encPublicKey:CryptoKey};
@@ -75,7 +77,8 @@ export function remember(storage:Storage, user:string, fileId:string, version:nu
 export async function signerStatus(item:Item) {
   if(item.ownerId===getSession().userId) return "trusted";
   return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),
-    signPublicKey:decode(item.signPublicKey),email:item.ownerEmail});
+    signPublicKey:decode(item.signPublicKey),email:item.ownerEmail,
+    certificate:item.ownerCertificate});
 }
 
 async function readFile(item:Item, preview:boolean) {
@@ -88,7 +91,10 @@ async function readFile(item:Item, preview:boolean) {
   }
 }
 async function authenticate(item:Item, preview:boolean) {
-  check(await signerStatus(item)==="trusted");
+  const trust=await signerStatus(item);
+  // Not an integrity failure, so it must not mark the file as Blocked for good.
+  if(trust==="uncertified") throw new ServiceError(NOT_CERTIFIED+".");
+  check(trust==="trusted");
   const me=getSession();
   const {fileId,version,ownerId,totalChunks}=item;
   check(Number.isSafeInteger(version) && version>0 && Number.isSafeInteger(item.size) && item.size>=0);
@@ -218,37 +224,49 @@ export async function revokeLabels(item:Item) {
   return labels;
 }
 
-// Stop a rotation if anyone who keeps access has different keys than the ones pinned.
-async function checkRemaining(item:Item,removed:string) {
+// Everyone who would keep access, but whose key we can't trust with a new file
+// key: re-wrapping it for them would be sharing with them again.
+async function untrustedMembers(item:Item,removed:string) {
   const me=getSession();
+  const ids:string[]=[];
   for(const {userId,encPublicKey,account} of item.members) {
     if(userId===me.userId || userId===removed) continue;
     const status=account && account.encPublicKey===encPublicKey ? await contactStatus({userId,email:account.email,
-      encPublicKey:decode(account.encPublicKey),signPublicKey:decode(account.signPublicKey)}) : "changed";
-    if(status==="changed") throw new ServiceError("The key of "+(pinnedEmail(userId) ?? "another person with access")+
-      " has changed. Nothing was changed and no access was removed. Remove that person first.");
+      encPublicKey:decode(account.encPublicKey),signPublicKey:decode(account.signPublicKey),certificate:account.certificate}) : "changed";
+    if(status!=="trusted") ids.push(userId);
   }
+  return ids;
 }
 
-export async function revoke(item:Item,removed:string) {
-  await revokeLabels(item);
+/**
+ * Re-encrypts the file with a new key for everyone except `removed` and members
+ * whose key isn't trusted. `confirm` gets the labels of those members before
+ * anything is sent. Without it, the revoke stops if there are any.
+ * Returns the IDs of everyone who lost access.
+ */
+export async function revoke(item:Item,removed:string,confirm=(alsoRemoved:string[])=>!alsoRemoved.length) {
+  const labels=await revokeLabels(item);
   const me=getSession();
   check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
-  await checkRemaining(item,removed);
+  const untrusted=await untrustedMembers(item,removed);
+  if(!confirm(untrusted.map(userId=>labels.get(userId) ?? userId)))
+    throw new ServiceError("Nothing was changed and no access was removed.");
+  const gone=[removed,...untrusted];
   const {blob,filename}=await openFile(item);
   const recipients:Recipient[]=[me];
   for(const m of item.members) {
-    if(m.userId===me.userId || m.userId===removed) continue;
+    if(m.userId===me.userId || gone.includes(m.userId)) continue;
     // Only re-wrap for public keys previously approved by the owner.
     check(await verifyFile(me.signPublicKey,decode(m.proof),
       approval(item.fileId,item.version,m.userId,m.encPublicKey)));
     recipients.push({userId:m.userId,encPublicKey:await importPublicKeyRaw(decode(m.encPublicKey),"X25519")});
   }
   const doc=await prepareVersion(blob,filename,item.fileId,item.version+1,recipients);
-  const replacement={...doc,removed};
+  const replacement={...doc,removed:gone};
   await commitUpload("revoke",replacement);
   const digest=encode(new Uint8Array(await crypto.subtle.digest("SHA-256",await exportPublicKeyRaw(me.signPublicKey))));
   remember(localStorage,me.userId,item.fileId,doc.version,digest);
+  return gone;
 }
 
 export async function share(item:Item,recipient:ShareRecipient) {

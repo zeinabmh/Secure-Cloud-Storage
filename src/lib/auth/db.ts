@@ -1,10 +1,24 @@
-import type { Collection } from "mongodb";
+import type { Binary, Collection } from "mongodb";
 import clientPromise from "@/lib/db";
 
 // These are server-only collection shapes for the auth domain. Distinct from
 // the client-side in-memory session in src/lib/crypto/keystore.ts — that one
 // holds unlocked CryptoKeys in a browser tab; these are MongoDB documents on
 // the server.
+
+/**
+ * The CA's certificate, whole. Rebuilding it from the user's own fields would
+ * hide a mismatch: it would look like a bad signature instead.
+ */
+export interface CertificateDoc {
+  email: string;
+  userId: string;
+  encPublicKey: Buffer | Binary;
+  signPublicKey: Buffer | Binary;
+  issuedAt: number; // milliseconds, exactly as signed
+  expiresAt: number;
+  signature: Buffer | Binary;
+}
 
 export interface UserDoc {
   _id: string; // client-generated crypto.randomUUID(), not a Mongo ObjectId
@@ -16,6 +30,7 @@ export interface UserDoc {
   encPrivateKey: { iv: Buffer; ct: Buffer };
   signPrivateKey: { iv: Buffer; ct: Buffer };
   createdAt: Date;
+  certificate?: CertificateDoc; // only with the simulated CA
 }
 
 export interface SessionDoc {

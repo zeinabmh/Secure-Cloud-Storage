@@ -61,3 +61,42 @@ MONGODB_URI and run the following from the project directory.
 The test creates and drops only randomly prefixed test collections.
 See [file protection and demo notes](docs/file-protection.md) for design,
 verification steps, the AI declaration and known limitations.
+
+## Simulated certificate authority (optional)
+
+`ca/` is a separate app that checks an email address with a code and signs the
+user's public keys. It is off unless both `NEXT_PUBLIC_CA_` variables are set.
+Trust relies on it, but it is simulated: the same team runs both apps, so it adds
+no independent trust (see CLAUDE.md).
+
+When it is on:
+
+- New accounts must confirm their email to finish registering. Existing accounts
+  are asked after login and can't share until they do.
+- Contacts without a valid certificate show "Not certified". You can't share with
+  them or open their files until they verify their email. There is no other way
+  to accept them.
+- When you revoke someone, people without a valid certificate lose access too. The
+  app lists them and asks first.
+- If a contact's certificate was seen before and then disappears, they are blocked.
+
+When it is off, contacts are trusted on first use. Fingerprints are used only
+internally, to notice a changed key. Nobody is asked to compare them.
+
+Run it locally:
+
+1. In `ca/`, run `npm ci`, then `npm run generate-key`.
+2. Copy `ca/.env.local.example` to `ca/.env.local` and fill it in. Use a separate
+   Atlas project. Leave `SES_FROM` empty to print codes in the terminal.
+3. In the main `.env.local`, set `NEXT_PUBLIC_CA_URL=http://localhost:3001` and
+   the `NEXT_PUBLIC_CA_PUBLIC_KEY` that was printed.
+4. Run `npm run dev` in both folders. Run `npm test` in `ca/` for its own tests.
+
+Deploy it as a second Vercel project from the same repository, with Root
+Directory `ca` and the variables from `ca/.env.local.example`. Set
+`ALLOWED_ORIGIN` to the main app's exact address. Then set the two public
+variables in the main project and redeploy it, because they are built into the
+page. Changing the CA's key invalidates every certificate, and
+contacts seen with an old one are blocked until they get a new one.
+
+While Amazon SES is in its sandbox, it sends only to addresses verified there.

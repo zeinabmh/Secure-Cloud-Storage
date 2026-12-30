@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   contactStatus,
   normalizeEmail,
-  pinContact,
   pinKind,
   pinnedEmail,
 } from "../../src/lib/crypto/contacts";
@@ -26,15 +25,6 @@ function signInAs(userId: string) {
 }
 
 const aliceFingerprint = () => fingerprint(alice.encPublicKey, alice.signPublicKey);
-
-/** What the dialogs do once the user says the fingerprints match. */
-async function verifyAlice() {
-  pinContact({
-    userId: alice.userId,
-    email: alice.email,
-    fingerprint: await aliceFingerprint(),
-  });
-}
 
 beforeEach(() => {
   stored = new Map();
@@ -99,14 +89,8 @@ describe("first use", () => {
 });
 
 describe("changed keys", () => {
-  it.each([
-    ["first-use", "encPublicKey"],
-    ["first-use", "signPublicKey"],
-    ["verified", "encPublicKey"],
-    ["verified", "signPublicKey"],
-  ] as const)("blocks a %s contact whose %s is replaced, every time", async (kind, field) => {
+  it.each(["encPublicKey", "signPublicKey"])("blocks a contact whose %s is replaced, every time", async (field) => {
     await contactStatus(alice);
-    if (kind === "verified") await verifyAlice();
     const before = stored.get(ALICE_SLOT);
 
     const changed = { ...alice, [field]: otherKey };
@@ -116,13 +100,6 @@ describe("changed keys", () => {
     expect(await contactStatus(alice)).toBe("trusted");
   });
 
-  it("can't be accepted by verifying the new key", async () => {
-    await contactStatus(alice);
-    const fake = await fingerprint(otherKey, otherKey);
-    expect(() => pinContact({ ...alice, fingerprint: fake })).toThrow("Contact key changed");
-    expect(pinKind(alice.userId)).toBe("first-use");
-    expect(await contactStatus(alice)).toBe("trusted");
-  });
 });
 
 describe("a known email under a new user ID", () => {
@@ -156,36 +133,14 @@ describe("a known email under a new user ID", () => {
   });
 });
 
-describe("verification", () => {
-  it("upgrades a first-use pin", async () => {
-    await contactStatus(alice);
-    await verifyAlice();
-    expect(pinKind(alice.userId)).toBe("verified");
-    expect(await contactStatus(alice)).toBe("trusted");
-  });
-
-  it("is never downgraded by later use", async () => {
-    await verifyAlice();
-    await contactStatus(alice);
-    await contactStatus({ ...alice, email: "other@example.com" });
-    expect(pinKind(alice.userId)).toBe("verified");
-  });
-
-  it("counts pins from before kinds existed as verified", async () => {
-    stored.set(
-      ALICE_SLOT,
-      JSON.stringify({ email: alice.email, fingerprint: await aliceFingerprint() }),
-    );
-    expect(await contactStatus(alice)).toBe("trusted");
-    expect(pinKind(alice.userId)).toBe("verified");
-  });
-
-  it("shows an unknown kind as first-use", async () => {
-    stored.set(
-      ALICE_SLOT,
-      JSON.stringify({ email: alice.email, fingerprint: await aliceFingerprint(), kind: "x" }),
-    );
+describe("pins from older versions", () => {
+  // No kind and "verified" both meant that a person compared the fingerprint.
+  it.each([undefined, "verified", "x"])("with kind %s still protect the keys", async (kind) => {
+    const fingerprint = await aliceFingerprint();
+    stored.set(ALICE_SLOT, JSON.stringify({ email: alice.email, fingerprint, kind }));
     expect(pinKind(alice.userId)).toBe("first-use");
+    expect(await contactStatus({ ...alice, encPublicKey: otherKey })).toBe("changed");
+    expect(await contactStatus(alice)).toBe("trusted");
   });
 });
 
@@ -195,7 +150,6 @@ describe("damaged pins and storage", () => {
     async (damaged) => {
       stored.set(ALICE_SLOT, damaged);
       expect(await contactStatus(alice)).toBe("changed");
-      await expect(verifyAlice()).rejects.toThrow("Contact key changed");
       expect(await contactStatus(alice)).toBe("changed");
       expect(stored.get(ALICE_SLOT)).toBe(damaged);
       expect(pinKind(alice.userId)).toBeNull();
@@ -227,7 +181,6 @@ describe("damaged pins and storage", () => {
       },
     });
     await expect(contactStatus(alice)).rejects.toThrow("quota");
-    await expect(verifyAlice()).rejects.toThrow("quota");
   });
 });
 

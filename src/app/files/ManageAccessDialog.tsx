@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { caEnabled } from "@/lib/crypto/certificate";
 
 interface ManageAccessDialogProps {
   /** Everyone the file is shared with: user ID to email, without the owner. */
@@ -8,9 +9,22 @@ interface ManageAccessDialogProps {
   busy: boolean;
   /** The page's status or error text. Shown once a revoke was started here. */
   message: string;
-  /** Resolves to true if access was removed. */
-  onRevoke: (userId: string) => Promise<boolean>;
+  /**
+   * Must call `confirm` with everyone else who would lose access, and stop if it
+   * returns false. Resolves to the IDs of everyone who lost access.
+   */
+  onRevoke: (userId: string, confirm: (alsoRemoved: string[]) => boolean) => Promise<string[]>;
   onClose: () => void;
+}
+
+function confirmRevoke(label: string, alsoRemoved: string[]): boolean {
+  const reason = caEnabled() ? "their key isn't certified" : "their key has changed";
+  const others = alsoRemoved.length
+    ? `\n\nThese people will also lose access because ${reason}:\n- ${alsoRemoved.join("\n- ")}\n\n`
+    : " ";
+  return window.confirm(
+    `Remove access for ${label}?${others}Previous downloads will remain readable.`,
+  );
 }
 
 /** Render it only while it should be open: it opens itself on mount. */
@@ -33,14 +47,9 @@ export default function ManageAccessDialog({
   }, []);
 
   async function handleRevoke(userId: string, label: string) {
-    // Same question as before the modal existed.
-    if (!window.confirm(`Remove access for ${label}? Previous downloads will remain readable.`)) {
-      return;
-    }
     setHasStarted(true);
-    if (await onRevoke(userId)) {
-      setRemaining((old) => old.filter(([id]) => id !== userId));
-    }
+    const gone = await onRevoke(userId, (alsoRemoved) => confirmRevoke(label, alsoRemoved));
+    setRemaining((old) => old.filter(([id]) => !gone.includes(id)));
   }
 
   return (

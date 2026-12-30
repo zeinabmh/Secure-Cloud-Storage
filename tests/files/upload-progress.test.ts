@@ -192,7 +192,7 @@ it("sends no chunks when a revoke finds a changed key", async () => {
   sent = [];
   const { signPublicKey } = await keys(await user());
   const error = await revoke(item({ ...known, signPublicKey }), removed.userId).catch((e) => e);
-  expect(errorText(error)).toContain("has changed. Nothing was changed");
+  expect(errorText(error)).toBe("Nothing was changed and no access was removed.");
   expect(chunksSent()).toHaveLength(0);
   expect(sent).toEqual([]);
 

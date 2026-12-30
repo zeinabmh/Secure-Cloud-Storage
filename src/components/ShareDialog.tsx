@@ -1,22 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import FingerprintCheck from "@/components/FingerprintCheck";
+import CertificateStep from "@/components/CertificateStep";
 import { decodeB64 } from "@/lib/auth/browserBinary";
+import { useMyCertificate } from "@/lib/auth/useMyCertificate";
 import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
+import { caEnabled, type Certificate } from "@/lib/crypto/certificate";
 import {
+  contactLabel,
   contactStatus,
+  NOT_CERTIFIED,
   normalizeEmail,
-  pinContact,
   pinKind,
   pinnedEmail,
   type PinKind,
 } from "@/lib/crypto/contacts";
-import { fingerprint } from "@/lib/crypto/fingerprint";
 import { getSession } from "@/lib/crypto/keystore";
 
 const LOOKUP_ERROR = "Lookup failed. Please try again.";
-const CHANGED_ERROR = "This contact's key has changed. Don't share.";
+const CHANGED_ERROR = caEnabled()
+  ? "This contact's key has changed, or their certificate is missing or doesn't match. Don't share."
+  : "This contact's key has changed. Don't share.";
 
 export interface ShareRecipient {
   userId: string;
@@ -27,7 +31,7 @@ export interface ShareRecipient {
 
 interface ShareDialogProps {
   /**
-   * Called with a contact whose keys are pinned. Use the keys passed here and
+   * Called with a trusted contact whose keys are pinned. Use the keys passed here and
    * don't look the user up again: these are the keys that were checked, and a
    * second lookup would let the server swap them.
    */
@@ -37,7 +41,6 @@ interface ShareDialogProps {
 
 interface FoundRecipient {
   recipient: ShareRecipient;
-  fingerprint: string;
   kind: PinKind;
 }
 
@@ -56,14 +59,16 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
     userId: string;
     encPublicKey: string;
     signPublicKey: string;
+    certificate?: Certificate | null;
   };
   if (data.userId === getSession().userId) return { error: "That's your own account." };
 
-  // The fingerprint and the imported keys come from the same bytes, so what is
-  // pinned (and maybe compared) is exactly what the file key gets wrapped for.
+  // The check and the imported keys use the same bytes, so what is pinned is
+  // exactly what the file key gets wrapped for.
   const encRaw = decodeB64(data.encPublicKey);
   const signRaw = decodeB64(data.signPublicKey);
-  // Looking someone up counts as first use, so this pins a new contact.
+  // Looking someone up counts as first use, so this pins a new contact. With the
+  // CA on, that needs a valid certificate.
   let status;
   try {
     status = await contactStatus({
@@ -71,11 +76,13 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
       encPublicKey: encRaw,
       signPublicKey: signRaw,
       email,
+      certificate: data.certificate,
     });
   } catch {
     return { error: "Couldn't check and save this contact, so you can't share with them." };
   }
   if (status === "changed") return { error: CHANGED_ERROR };
+  if (status === "uncertified") return { error: NOT_CERTIFIED };
   // The server could answer with a different known contact. Their keys match
   // their own pin, but they aren't who the user asked for.
   if (pinnedEmail(data.userId) !== normalizeEmail(email)) return { error: CHANGED_ERROR };
@@ -86,7 +93,6 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
       encPublicKey: await importPublicKeyRaw(encRaw, "X25519"),
       signPublicKey: await importPublicKeyRaw(signRaw, "Ed25519"),
     },
-    fingerprint: await fingerprint(encRaw, signRaw),
     kind: pinKind(data.userId) ?? "first-use",
   };
 }
@@ -94,9 +100,10 @@ async function lookUpRecipient(email: string): Promise<FoundRecipient | { error:
 /** Render it only while it should be open: it opens itself on mount. */
 export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const mine = useMyCertificate();
+  const canLookUp = !caEnabled() || Boolean(mine.status?.certificate);
   const [email, setEmail] = useState("");
   const [found, setFound] = useState<FoundRecipient | null>(null);
-  const [isComparing, setIsComparing] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,7 +116,6 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
   // A result must never carry over to a different recipient.
   function resetRecipient() {
     setFound(null);
-    setIsComparing(false);
     setError(null);
   }
 
@@ -128,20 +134,6 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
     }
   }
 
-  function handleMatch() {
-    if (!found) return;
-    const { userId, email: comparedEmail } = found.recipient;
-    try {
-      pinContact({ userId, email: comparedEmail, fingerprint: found.fingerprint });
-    } catch {
-      setError("Couldn't mark this contact as verified.");
-      return;
-    }
-    setError(null);
-    setFound({ ...found, kind: "verified" });
-    setIsComparing(false);
-  }
-
   return (
     <dialog
       ref={dialogRef}
@@ -157,7 +149,26 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
         Share file
       </h2>
 
-      <form onSubmit={handleLookup}>
+      {!canLookUp &&
+        (mine.status ? (
+          <>
+            <p className="mb-3 font-bold">You need a certificate before you can share.</p>
+            <CertificateStep
+              email={mine.status.email}
+              onCertified={(certificate) =>
+                mine.setStatus((old) => (old ? { ...old, certificate } : old))
+              }
+            />
+          </>
+        ) : mine.hasFailed ? (
+          <p role="alert" className="text-sm font-bold text-blocked">
+            Couldn&apos;t check your certificate, so you can&apos;t share. Please try again.
+          </p>
+        ) : (
+          <p className="text-sm text-text-muted">Checking your certificate…</p>
+        ))}
+
+      <form onSubmit={handleLookup} hidden={!canLookUp}>
         <label htmlFor="share-email" className="mb-3 block font-bold">
           Recipient&apos;s email
         </label>
@@ -194,29 +205,9 @@ export default function ShareDialog({ onConfirm, onClose }: ShareDialogProps) {
       )}
 
       {found && (
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-          <p role="status" className="font-bold">
-            {found.kind === "verified" ? "Verified contact" : "Known contact (not verified)"}
-          </p>
-          {found.kind === "first-use" && !isComparing && (
-            <button
-              type="button"
-              onClick={() => setIsComparing(true)}
-              className="cursor-pointer text-sm font-bold text-verified underline"
-            >
-              Compare fingerprint
-            </button>
-          )}
-        </div>
-      )}
-
-      {found && isComparing && (
-        <FingerprintCheck
-          email={found.recipient.email}
-          fingerprint={found.fingerprint}
-          mismatchAdvice="don't share"
-          onMatch={handleMatch}
-        />
+        <p role="status" className="mt-6 font-bold">
+          {contactLabel(found.kind)}
+        </p>
       )}
 
       <div className="mt-8 flex justify-end gap-3">

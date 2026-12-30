@@ -1,9 +1,10 @@
+import { certificateToJson } from "@/lib/auth/certificate";
 import { route, check, id, json, pack, b64, metadata, publish, grant, integer } from "@/lib/files/store";
 
 export const GET = route(async (_req,user,db)=>{
   const docs=await db.files.find({"access.userId":user}).sort({changedAt:-1}).toArray();
   const ids=new Set(docs.flatMap(d=>d.ownerId===user ? d.access.map(g=>g.userId) : [d.ownerId]));
-  const users=await db.users.find({_id:{$in:[...ids]}},{projection:{email:1,signPublicKey:1,encPublicKey:1}}).toArray();
+  const users=await db.users.find({_id:{$in:[...ids]}},{projection:{email:1,signPublicKey:1,encPublicKey:1,certificate:1}}).toArray();
   const byId=new Map(users.map(u=>[u._id,u]));
   return json(docs.map(d=>{
     const owner=byId.get(d.ownerId);
@@ -11,12 +12,14 @@ export const GET = route(async (_req,user,db)=>{
     return {fileId:d._id,version:d.version,ownerId:d.ownerId,size:d.size,totalChunks:d.totalChunks,
       hashes:d.hashes?.map(b64),changedAt:d.changedAt,encName:pack(d.encName),signature:b64(d.signature),
       ownerEmail:owner?.email,encPublicKey:owner && b64(owner.encPublicKey),signPublicKey:owner && b64(owner.signPublicKey),
+      ownerCertificate:certificateToJson(owner?.certificate),
       wrapped:{iv:b64(mine.iv),ephPub:b64(mine.ephPub),wrappedKey:b64(mine.wrappedKey)},
       members:d.ownerId===user ? d.access.map(g=>{
         // Current account keys, so the owner can check them before rotating.
         const u=byId.get(g.userId);
         return {userId:g.userId,proof:b64(g.proof),encPublicKey:b64(g.encPublicKey),
-          account:u && {email:u.email,encPublicKey:b64(u.encPublicKey),signPublicKey:b64(u.signPublicKey)}};
+          account:u && {email:u.email,encPublicKey:b64(u.encPublicKey),signPublicKey:b64(u.signPublicKey),
+            certificate:certificateToJson(u.certificate)}};
       }) : []};
   }));
 });
