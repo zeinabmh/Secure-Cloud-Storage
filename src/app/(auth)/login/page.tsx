@@ -4,8 +4,10 @@ import { Suspense, useLayoutEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import AuthBrandPanel from "@/components/AuthBrandPanel";
+import CertifyScreen from "@/components/CertifyScreen";
 import PasswordInput from "@/components/PasswordInput";
 import { deriveKeys } from "@/lib/crypto/kdf";
+import { caEnabled } from "@/lib/crypto/certificate";
 import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import {
   assertKeyPairsMatch,
@@ -13,6 +15,7 @@ import {
   unlockPrivateKey,
 } from "@/lib/crypto/keystore";
 import { decodeB64, encodeB64 } from "@/lib/auth/browserBinary";
+import { loadMyCertificate } from "@/lib/auth/certify";
 import { sanitizeReturnTo } from "@/lib/auth/returnTo";
 
 const inputClass =
@@ -42,6 +45,16 @@ export default function LoginPage() {
   );
 }
 
+// A failed check doesn't keep people from their own files: the share dialog
+// checks again and won't share without a certificate.
+async function isUncertified(): Promise<boolean> {
+  try {
+    return (await loadMyCertificate()).certificate === null;
+  } catch {
+    return false;
+  }
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -52,6 +65,8 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Signed in, but without a valid certificate while the CA is on.
+  const [isCertifying, setIsCertifying] = useState(false);
 
   // Next.js hides this page instead of unmounting it (cacheComponents), so state
   // would outlive the visit. This cleanup runs when the page is hidden.
@@ -61,6 +76,7 @@ function LoginForm() {
       setPassword("");
       setIsSubmitting(false);
       setError(null);
+      setIsCertifying(false);
     };
   }, []);
 
@@ -143,14 +159,33 @@ function LoginForm() {
       setSession(session);
 
       setPassword("");
+      const needsCertificate = caEnabled() && (await isUncertified());
       setIsSubmitting(false);
-      router.push(returnTo);
+      if (needsCertificate) setIsCertifying(true);
+      else router.push(returnTo);
     } catch {
       // A tampered/corrupted locked key fails the same way as a wrong password:
       // same generic message, matching the server side of this flow.
       setError("Invalid email or password.");
       setIsSubmitting(false);
     }
+  }
+
+  if (isCertifying) {
+    return (
+      <CertifyScreen email={email.trim()} onCertified={() => router.push(returnTo)}>
+        <button
+          type="button"
+          onClick={() => router.push(returnTo)}
+          className="mt-6 w-full cursor-pointer text-center text-sm font-bold text-text hover:underline"
+        >
+          Continue without sharing
+        </button>
+        <p className="mt-2 text-center text-sm text-text-muted">
+          You can open your own files, but you can&apos;t share until you have a certificate.
+        </p>
+      </CertifyScreen>
+    );
   }
 
   return (

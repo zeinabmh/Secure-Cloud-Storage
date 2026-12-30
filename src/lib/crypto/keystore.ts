@@ -151,8 +151,7 @@ export async function reimportAsNonExtractable(
  *
  * At login the private keys are protected by AES-GCM, but the public keys are
  * just whatever the server sent. Without this check a malicious server could
- * give a user and their contact the same fake key: their fingerprints would
- * match, and the server could read files wrapped for that key.
+ * swap in a key of its own, and this browser would ask the CA to certify it.
  */
 export async function assertKeyPairsMatch(
   keys: Pick<Session, "encPrivateKey" | "encPublicKey" | "signPrivateKey" | "signPublicKey">,

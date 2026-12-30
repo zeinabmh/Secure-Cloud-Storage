@@ -4,8 +4,7 @@ import { generateUserKeyPairs, exportPublicKeyRaw } from "@/lib/crypto/asymmetri
 import { clearSession, setSession, getSession } from "@/lib/crypto/keystore";
 import { listFiles, upload, openFile, revoke, share } from "@/lib/files/client";
 import { decodeB64 } from "@/lib/auth/browserBinary";
-import { pinContact } from "@/lib/crypto/contacts";
-import { fingerprint } from "@/lib/crypto/fingerprint";
+import { contactStatus } from "@/lib/crypto/contacts";
 import { unwrapFileKey } from "@/lib/crypto/wrap";
 
 async function account() {
@@ -61,8 +60,8 @@ it.skipIf(process.env.RUN_FILE_DB!=="1")("publishes, shares, rotates and denies 
     await share(original,friend);
     await share(original,other);
     setSession(friend);
-    const pinOwner=async()=>pinContact({userId:owner.userId,email:owner.email,
-      fingerprint:await fingerprint(await exportPublicKeyRaw(owner.encPublicKey),await exportPublicKeyRaw(owner.signPublicKey))});
+    const pinOwner=async()=>contactStatus({userId:owner.userId,email:owner.email,
+      encPublicKey:await exportPublicKeyRaw(owner.encPublicKey),signPublicKey:await exportPublicKeyRaw(owner.signPublicKey)});
     await pinOwner();
     const [before]=await listFiles();
     expect(await (await openFile(before)).blob.text()).toBe(text);

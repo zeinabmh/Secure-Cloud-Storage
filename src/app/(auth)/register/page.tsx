@@ -4,8 +4,10 @@ import { useLayoutEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import AuthBrandPanel from "@/components/AuthBrandPanel";
+import CertifyScreen from "@/components/CertifyScreen";
 import PasswordInput from "@/components/PasswordInput";
 import { deriveKeys, generateSalt } from "@/lib/crypto/kdf";
+import { caEnabled } from "@/lib/crypto/certificate";
 import { generateUserKeyPairs } from "@/lib/crypto/asymmetric";
 import {
   lockPrivateKey,
@@ -26,6 +28,8 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Registered and signed in. Only the certificate is left, and it can't be skipped.
+  const [isCertifying, setIsCertifying] = useState(false);
 
   // Next.js hides this page instead of unmounting it (cacheComponents), so state
   // would outlive the visit. This cleanup runs when the page is hidden.
@@ -35,6 +39,7 @@ export default function RegisterPage() {
       setPassword("");
       setIsSubmitting(false);
       setError(null);
+      setIsCertifying(false);
     };
   }, []);
 
@@ -134,11 +139,16 @@ export default function RegisterPage() {
 
       setPassword("");
       setIsSubmitting(false);
-      router.push("/files");
+      if (caEnabled()) setIsCertifying(true);
+      else router.push("/files");
     } catch {
       setError("Registration failed. Please try again.");
       setIsSubmitting(false);
     }
+  }
+
+  if (isCertifying) {
+    return <CertifyScreen email={email.trim()} onCertified={() => router.push("/files")} />;
   }
 
   return (

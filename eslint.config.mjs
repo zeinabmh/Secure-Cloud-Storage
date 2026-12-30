@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The CA is a separate app with its own build output.
+    "ca/.next/**",
+    "ca/next-env.d.ts",
   ]),
 ]);
 

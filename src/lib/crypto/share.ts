@@ -17,8 +17,8 @@ export interface AccessEntry extends WrappedFileKey {
  * unwrapping the user's own copy and wrapping it again for the recipient.
  * The file itself isn't re-encrypted.
  *
- * `recipientEncPublicKey` must be the key whose fingerprint the user just
- * confirmed. Looking it up again would let the server swap it afterwards.
+ * `recipientEncPublicKey` must be the key that `contactStatus` just trusted.
+ * Looking it up again would let the server swap it afterwards.
  */
 export async function rewrapForRecipient(
   myWrapped: WrappedFileKey,

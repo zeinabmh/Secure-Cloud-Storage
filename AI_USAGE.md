@@ -457,7 +457,8 @@ unverified" decisions in "Stage 3 (Zee) — remembering verified contacts".
 - Looking someone up in the share dialog already pins them, even without sharing.
 - Deleting an account in MongoDB and registering the same email again shows as
   "changed" in browsers that knew it. Use new emails in demos.
-- If two people with access both have changed keys, neither can be removed,
+- (Fixed later, see "Revoking when others aren't certified".) If two people with
+  access both have changed keys, neither can be removed,
   because each one blocks removing the other.
 
 **What to verify:**
@@ -561,3 +562,169 @@ accounts (deleted afterwards). Zee approved the plan. This is a UI change only:
 - Share a file with two people and revoke both without closing the modal.
 - Change one person's public key in MongoDB, refresh and revoke the other one.
   The error should show in the modal and both should stay listed.
+
+## Simulated certificate authority (Zee, branch `feat/simulated-ca`)
+
+**What AI helped with:** Claude planned and wrote the CA app in `ca/`, the
+certificate checks in the main app, their tests and the documentation. Zee
+approved the plan. Claude tested it in Chrome with three throwaway accounts and
+two throwaway databases, which were deleted afterwards.
+
+**New files:** everything in `ca/`, `src/lib/crypto/certificate.ts`,
+`src/lib/auth/certificate.ts` and `certify.ts`,
+`src/app/api/users/certificate/route.ts`, `src/components/CertificateStep.tsx`
+and `MyCertificate.tsx`, `tests/crypto/certificate.test.ts`,
+`tests/auth/certificate-route.test.ts`. The files added later are listed under
+"Closing the downgrade gap" below.
+
+**Changed files:** `src/lib/crypto/contacts.ts`, `src/lib/auth/db.ts`, the lookup
+route, `ShareDialog.tsx`, the register and security pages, `tsconfig.json`,
+`eslint.config.mjs`, `.env.local.example`, `README.md`, `CLAUDE.md`
+
+**Lines changed in Partner's files on this branch (Partner should review):**
+- `src/app/api/files/route.ts`: 1 (import), 7 (also reads the certificate), 15 (returns
+  the owner's), 21-22 (returns each member's)
+- `src/lib/files/client.ts`: 2-3 (imports), 15 and 18 (types), 80-81 (passes it to
+  `contactStatus`), 94-97 (won't open an uncertified signer's file), 227-270 (`revoke`,
+  see "Revoking when others aren't certified" below)
+- `src/app/api/revoke/route.ts`: 6-8, 12-16 (accepts a list of removed people)
+- `src/app/files/FileTable.tsx`: 2 (import), 6 and 42 ("Not certified" status and
+  message), 34 (label text, may wrap)
+- `src/app/files/page.tsx`: 10 (import), 58 ("Not certified"), 112 (hides the Security
+  link when the CA is off), 155-159 (revoke confirmation). Removed: `VerifySignerDialog`, its import and state, and the
+  "Compare fingerprint" button
+- `tests/attacks/pinned-files.test.ts`: 4, 42, 54-57, 93-94, 138-149, and
+  `tests/attacks/integration.test.ts`: 7, 63-64 (pin with `contactStatus`, because
+  `pinContact` is gone; the case for a compared contact was removed)
+
+**New dependency:** `@aws-sdk/client-sesv2`, in `ca/` only.
+
+**This is a simulated CA, and that limits its protection:**
+- **It isn't independent.** Our team runs the CA, the main server and the page
+  that contains the CA's public key. We could issue false certificates or change
+  that key. A real CA is a separate organization that is audited.
+- **It helps if only the main server or its database is malicious.** That server
+  can't sign, so it can't make a certificate for a swapped key.
+- **It can still hide the certificate.** The contact is then refused, not trusted.
+  So it can stop people from sharing, but it can't make them use a swapped key.
+- **It proves control of a mailbox, not identity.** Whoever can read the email
+  can get a certificate. There is no revocation and no public log.
+
+**To be able to explain:**
+- **The browser contacts the CA directly.** If our server passed the request on,
+  it could replace the keys before the CA saw them.
+- **The CA signs the keys it stored when it sent the code,** so they can't be
+  exchanged when the code is entered. The browser then checks that the certificate
+  covers its own keys.
+- **The stored code is an HMAC, not a hash.** There are only 100 million codes, so
+  a plain hash from a leaked database could be guessed.
+- **Constant-time comparison:** the response time doesn't show how much of the
+  code was right.
+- **A mismatch is refused, but a bad signature isn't.** Anyone can make a bad
+  signature, so it counts as no certificate. A real certificate next to other
+  keys means they were swapped.
+
+**What to verify:**
+- Sending through real Amazon SES. It has not been tested: the browser test read
+  the codes from the terminal.
+- The CA's Atlas project is separate and the main app's database user can't reach it.
+- Register, enter the code, and look that person up from another account.
+- Change their public key in a test database: the lookup is refused.
+- Unset the two `NEXT_PUBLIC_CA_` variables and rebuild: the app works like `main`.
+
+### Closing the downgrade gap
+
+**What AI helped with:** Claude's browser test showed that swapping a key and also
+removing the certificate was allowed, with only a label. Zee decided the new
+rules. Claude wrote the code, tests and documentation. This part has automated
+tests, but it has not been tried in a browser yet.
+
+**New files:** `src/components/CertifyScreen.tsx`, `src/lib/auth/useMyCertificate.ts`,
+`tests/crypto/certified-files.test.ts`
+
+**Changed files:** `src/lib/crypto/contacts.ts`, `src/lib/auth/certify.ts`, the
+register and login pages, `CertificateStep.tsx`, `MyCertificate.tsx`,
+`ShareDialog.tsx`, `tests/crypto/certificate.test.ts`, `README.md`, `CLAUDE.md`, and
+the Partner's lines listed above
+
+**To be able to explain:**
+- **This was a downgrade attack.** The attacker didn't break the certificate. They
+  removed it, so the app used the weaker check. Now there is no weaker check to
+  fall back to while the CA is on.
+- **"Not certified" and "changed" are different.** The first means we never had
+  proof. The second means we had proof and it disappeared, which looks like an
+  attack.
+- **An expired certificate isn't an attack.** The CA really signed it for these
+  keys, so the contact only has to renew it.
+- **The memory is per browser.** In a new browser the same attack shows "Not
+  certified" instead of "changed". Both are refused.
+- **The browser requires the certificate, not the server.** Someone can change their
+  own page to skip it, but others still see them as "Not certified".
+
+**What to verify (CA on, test database):**
+- Register: there is no way to skip the code. Close the page and sign in: you are
+  asked again, and Share stays closed until you enter a code.
+- Look up someone without a certificate: "Not certified: this person hasn't verified
+  their email yet", and Share stays disabled. Their files show the same message.
+- Look up a certified contact, remove their certificate in the database, and look
+  them up again: refused.
+
+### Removing the manual fingerprint comparison
+
+**What AI helped with:** Zee decided to remove it. Claude removed it, then updated
+the tests and documentation. It has not been tried in a browser yet.
+
+**Decision:** trust relies on the CA. With the CA on, a valid certificate is the only
+way to accept a contact.
+
+**Limitation:** the CA is simulated and run by the same team. Before, two people could
+check each other's keys without trusting us. Now they can't, so if the CA is dishonest
+or its signing key leaks, users have no way in the app to notice.
+
+**Deleted:** `VerifySignerDialog.tsx`, `FingerprintCheck.tsx`, `Fingerprint.tsx`,
+`src/lib/auth/myFingerprint.ts`, `pinContact`, their tests, and the fingerprint on the
+Security page, on the code screen and in the CA's email
+
+**Kept:** `src/lib/crypto/fingerprint.ts`. Pins store this value to notice a changed key.
+
+**To be able to explain:**
+- **The code screen doesn't need a fingerprint.** The browser itself checks that the
+  certificate covers its own keys, and refuses it if not.
+- **Earlier comparisons no longer count.** Those contacts need a certificate too, but
+  their saved keys still protect against a swap.
+- **With the CA off, a lie at the first contact can't be noticed.** That is the known
+  weakness of trust on first use.
+
+**What to verify:**
+- No page mentions a fingerprint, with the CA on or off.
+- With the CA off, sharing with a new contact works and shows "Known contact".
+
+### Revoking when others aren't certified
+
+**What AI helped with:** a revoke stopped if anyone who stayed had no trusted key, so
+with two such people nobody could be removed. Zee decided that they should lose access
+too, after a confirmation. Claude wrote the code and tests. It has not been tried in a
+browser yet.
+
+**New file:** `tests/files/revoke-route.test.ts`
+
+**Changed files:** `src/app/files/ManageAccessDialog.tsx`,
+`tests/crypto/certified-files.test.ts`, `tests/files/upload-progress.test.ts`,
+`README.md`, `CLAUDE.md`, and the Partner's `src/lib/files/client.ts`,
+`src/app/api/revoke/route.ts`, `src/app/files/page.tsx` and
+`tests/attacks/pinned-files.test.ts`
+
+**To be able to explain:**
+- **A revoke makes a new file key,** and wrapping it for someone is sharing with them
+  again. So it needs the same check as sharing.
+- **Nothing is sent before the owner confirms.** Cancelling leaves the file as it was.
+- **The request names everyone who is removed.** The server refuses it if someone is
+  missing without being named, so a person added at the same moment can't be dropped
+  by accident.
+- **It works with the CA off too,** for people whose key has changed.
+- **A malicious server could hide certificates** to make the owner remove people. They
+  lose access, but no key goes to anyone untrusted. The owner can share again later.
+
+**What to verify:**
+- Share a file with three people, two without a certificate, and revoke the third. The
+  confirmation lists the two. Cancel: nothing changes. Confirm: all three are gone.

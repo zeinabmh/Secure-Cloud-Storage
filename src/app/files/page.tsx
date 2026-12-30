@@ -6,8 +6,8 @@ import Link from "next/link";
 import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
-import VerifySignerDialog from "@/components/VerifySignerDialog";
 import { pinKind, pinnedEmail } from "@/lib/crypto/contacts";
+import { caEnabled } from "@/lib/crypto/certificate";
 import { downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item, type Progress } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
@@ -33,7 +33,6 @@ export default function FilesPage() {
   const [rows,setRows]=useState<Entry[]>([]);
   const [busy,setBusy]=useState(true);
   const [message,setMessage]=useState("Checking files…");
-  const [verify,setVerify]=useState<Item|null>(null);
   const [sharing,setSharing]=useState<Item|null>(null);
   const [managing,setManaging]=useState<string|null>(null);
   const [progress,setProgress]=useState<Progress|null>(null);
@@ -56,6 +55,7 @@ export default function FilesPage() {
         try {
           const trust=await signerStatus(row.item);
           if(trust==="trusted") contact=pinKind(row.item.ownerId);
+          if(trust==="uncertified") status="Not certified";
           if(trust==="trusted" && downloadBlocked(me.userId,row.item)) status="Blocked";
           else if(trust==="trusted" && !row.item.hashes) status="Download to verify";
           else if(trust==="trusted" && row.item.hashes) {
@@ -109,7 +109,7 @@ export default function FilesPage() {
     <header className="flex flex-wrap items-center justify-between gap-5 border-b border-divider pb-6">
       <Link href="/files" className="font-bold tracking-tight"><span className="text-verified">◆</span> Secure Cloud Storage</Link>
       <nav className="flex items-center gap-5 text-sm">
-        <Link href="/settings/security">Security</Link><Link href="/settings/password">Password</Link>
+        {caEnabled() && <Link href="/settings/security">Security</Link>}<Link href="/settings/password">Password</Link>
         <button className={button} onClick={()=>{epoch.current++;setRows([]);void logout(router);}}>Sign out</button>
       </nav>
     </header>
@@ -140,7 +140,6 @@ export default function FilesPage() {
           save(blob,filename);
           setRows(old=>old.map(r=>r.id===row.id?{...r,labels,name:filename,status:"Verified"}:r));
         },"Download ready.",row)}>Download</button>
-        {row.contact==="first-use" && <button className={button} disabled={busy} onClick={()=>setVerify(item)}>Compare fingerprint</button>}
         {signed && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
         {signed && row.labels && <button className={button} disabled={busy} onClick={()=>setManaging(row.id)}>Manage access</button>}
       </div>;
@@ -148,17 +147,15 @@ export default function FilesPage() {
     {!busy && !rows.length && !message && <div className="py-20 text-center">
       <h2 className="text-xl font-semibold">No files yet</h2><p className="mt-2 text-text-muted">Upload a file or ask someone to share one with you.</p>
     </div>}
-    {verify && <VerifySignerDialog owner={{userId:verify.ownerId,email:verify.ownerEmail,
-      encPublicKey:verify.encPublicKey,signPublicKey:verify.signPublicKey}}
-      onClose={()=>setVerify(null)} onVerified={()=>{
-        const {ownerId}=verify;setVerify(null);
-        setRows(old=>old.map(r=>r.item.ownerId===ownerId?{...r,contact:pinKind(ownerId)}:r));
-      }}/>}
     {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
       setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
     }}/>}
     {managed && <ManageAccessDialog people={managed.labels??new Map<string,string>()} busy={busy} message={message}
       onClose={()=>setManaging(null)}
-      onRevoke={userId=>act("Creating a new encrypted version…",()=>revoke(managed.item,userId),"Access removed.")}/>}
+      onRevoke={async(userId,confirm)=>{
+        let gone:string[]=[];
+        await act("Creating a new encrypted version…",async()=>{gone=await revoke(managed.item,userId,confirm);},"Access removed.");
+        return gone;
+      }}/>}
   </main>;
 }

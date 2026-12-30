@@ -2,9 +2,8 @@ const PUBLIC_KEY_BYTES = 32; // raw X25519 and Ed25519 public keys are both 32 b
 const FINGERPRINT_BYTES = 16;
 
 /**
- * A short, readable identity for a user's public keys, e.g.
- * "3F9A 12C0 7B44 …" (8 groups). Two people compare it outside the app to
- * detect a server that hands out a substituted key.
+ * A short identity for a user's public keys, e.g. "3F9A 12C0 7B44 …" (8 groups).
+ * contacts.ts stores it to notice when the server hands out a different key.
  *
  * Both keys are covered because swapping either one is an attack: a fake
  * X25519 key exposes files shared with that user, and a fake Ed25519 key

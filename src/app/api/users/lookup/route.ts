@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { certificateToJson } from "@/lib/auth/certificate";
 import { getUsersCollection } from "@/lib/auth/db";
 import { bufferToB64, isNonEmptyString, toBuffer } from "@/lib/auth/binary";
 import { recordEvent } from "@/lib/auth/rateLimit";
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
   const users = await getUsersCollection();
   const user = await users.findOne(
     { email: rawEmail.trim().toLowerCase() },
-    { projection: { encPublicKey: 1, signPublicKey: 1 } },
+    { projection: { encPublicKey: 1, signPublicKey: 1, certificate: 1 } },
   );
   if (!user) {
     return NextResponse.json({ error: "No user with that email" }, { status: 404 });
@@ -53,5 +54,6 @@ export async function POST(request: NextRequest) {
     userId: user._id,
     encPublicKey: bufferToB64(toBuffer(user.encPublicKey)),
     signPublicKey: bufferToB64(toBuffer(user.signPublicKey)),
+    certificate: certificateToJson(user.certificate),
   });
 }
