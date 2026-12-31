@@ -8,6 +8,8 @@ export { OPTIONS };
 
 // One message for wrong, expired, used and unknown, so it can't guide guessing.
 const REJECTED = "Wrong or expired code.";
+// Shown once the attempts are used up, whether or not the code was right.
+const TOO_MANY_ATTEMPTS = "Too many attempts. Request a new code.";
 const CODE_PATTERN = new RegExp(`^\\d{${CODE_DIGITS}}$`);
 
 /** Exchanges a code for a certificate over the keys stored with the request. */
@@ -25,10 +27,19 @@ export const POST = jsonPost(async ({ requestId, code }) => {
     { $inc: { attempts: 1 } },
     { returnDocument: "after" },
   );
-  if (!found) throw new PublicError(400, REJECTED);
+  if (!found) {
+    const usedUp = await pending.findOne({
+      _id: requestId,
+      attempts: { $gte: MAX_ATTEMPTS },
+      expiresAt: { $gt: new Date() },
+    });
+    throw usedUp ? new PublicError(429, TOO_MANY_ATTEMPTS) : new PublicError(400, REJECTED);
+  }
 
   const stored = Buffer.isBuffer(found.codeHash) ? found.codeHash : Buffer.from(found.codeHash.buffer);
   if (!codeMatches(stored, requestId, code, requireEnv("CODE_SECRET"))) {
+    // That was the last guess, so say now that this code can't be used anymore.
+    if (found.attempts >= MAX_ATTEMPTS) throw new PublicError(429, TOO_MANY_ATTEMPTS);
     throw new PublicError(400, REJECTED);
   }
 

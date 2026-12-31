@@ -8,32 +8,15 @@ import CertifyScreen from "@/components/CertifyScreen";
 import PasswordInput from "@/components/PasswordInput";
 import { deriveKeys } from "@/lib/crypto/kdf";
 import { caEnabled } from "@/lib/crypto/certificate";
-import { importPublicKeyRaw } from "@/lib/crypto/asymmetric";
-import {
-  assertKeyPairsMatch,
-  setSession,
-  unlockPrivateKey,
-} from "@/lib/crypto/keystore";
+import { setSession } from "@/lib/crypto/keystore";
 import { decodeB64, encodeB64 } from "@/lib/auth/browserBinary";
 import { loadMyCertificate } from "@/lib/auth/certify";
+import { openSession, type LoginResponse } from "@/lib/auth/openSession";
 import { sanitizeReturnTo } from "@/lib/auth/returnTo";
 
 const inputClass =
   "h-14 w-full rounded-lg border-2 border-border bg-surface px-4 text-text " +
   "placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent";
-
-interface LockedKeyPayload {
-  iv: string;
-  ct: string;
-}
-
-interface LoginResponse {
-  userId: string;
-  encPublicKey: string;
-  signPublicKey: string;
-  encPrivateKey: LockedKeyPayload;
-  signPrivateKey: LockedKeyPayload;
-}
 
 // useSearchParams needs a Suspense boundary so the rest of the route can
 // still prerender — see Next.js's useSearchParams docs.
@@ -117,49 +100,13 @@ function LoginForm() {
 
       const data = (await loginResponse.json()) as LoginResponse;
 
-      const encPublicKey = await importPublicKeyRaw(
-        decodeB64(data.encPublicKey),
-        "X25519",
-      );
-      const signPublicKey = await importPublicKeyRaw(
-        decodeB64(data.signPublicKey),
-        "Ed25519",
-      );
-
-      const encPrivateKey = await unlockPrivateKey(
-        {
-          iv: decodeB64(data.encPrivateKey.iv),
-          ct: decodeB64(data.encPrivateKey.ct),
-        },
-        kek,
-        { userId: data.userId, type: "encPrivateKey" },
-        "X25519",
-        ["deriveBits"],
-      );
-      const signPrivateKey = await unlockPrivateKey(
-        {
-          iv: decodeB64(data.signPrivateKey.iv),
-          ct: decodeB64(data.signPrivateKey.ct),
-        },
-        kek,
-        { userId: data.userId, type: "signPrivateKey" },
-        "Ed25519",
-        ["sign"],
-      );
-
-      const session = {
-        userId: data.userId,
-        encPrivateKey,
-        signPrivateKey,
-        encPublicKey,
-        signPublicKey,
-      };
-      // The server could have sent public keys that aren't ours.
-      await assertKeyPairsMatch(session);
+      // Checks the server's public keys. If they aren't ours, it's safe mode.
+      const session = await openSession(data, kek);
       setSession(session);
 
       setPassword("");
-      const needsCertificate = caEnabled() && (await isUncertified());
+      // Safe mode is read-only, so it can't request a certificate.
+      const needsCertificate = !session.safeMode && caEnabled() && (await isUncertified());
       setIsSubmitting(false);
       if (needsCertificate) setIsCertifying(true);
       else router.push(returnTo);

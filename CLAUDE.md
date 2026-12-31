@@ -30,7 +30,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
   - `aad.ts`: one helper that builds AAD bytes, used by both encrypt and decrypt
 - `src/lib/crypto/certificate.ts`: checks certificates from the simulated CA (signature, then email, user ID, keys and expiry)
 - `ca/` is the simulated CA: a separate Next.js app and Vercel project with its own database and Ed25519 key. It emails a code (Amazon SES), then signs ["cert-v1", email, userId, base64(encPublicKey), base64(signPublicKey), issuedAt, expiresAt] as UTF-8 JSON. Certificates last 1 year. See "Simulated CA" below.
-- `src/app/api/` holds server routes: auth, users, files, chunks and revoke. Sharing uses `PATCH /api/files`. The server never decrypts files.
+- `src/app/api/` holds server routes: auth, users, files, chunks and revoke. Sharing uses `PATCH /api/files`. `DELETE /api/files` lets only the owner delete a file, with all its chunks and pending chunks in one transaction (403 for anyone else, and for unknown files). It never touches `uploadLocks`, which belong to the whole account. The server never decrypts files.
 - Server checks login by comparing SHA-256(authKey) with the stored hash.
 
 ## Data model (MongoDB)
@@ -50,6 +50,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 - AAD for chunks = { fileId, version, index, isLast }. AAD for private keys = { userId, type }. AAD for filenames = { fileId, version, field: "name" }.
 - Sign SHA-256 of all ciphertext chunk hashes + fileId + version + ownerId + encName, in a fixed canonical order.
 - Verify the signature and version before decrypting on download. Reject on any failure.
+- Login checks that the server's public keys match the user's private keys (`src/lib/auth/openSession.ts`). If not, the session is in safe mode: read-only, using public keys computed from the private keys, never the server's. Only the user's own files open. Upload, share, revoke, delete, certificate requests and other people's files are refused in the code (not only disabled in the UI), and no contact is pinned. A warning banner stays on every page. There is no way to dismiss it or leave safe mode except signing in with matching keys.
 - KEK and imported private keys are non-extractable `CryptoKey` objects, kept in memory only, cleared on logout.
 - `src/lib/files/client.ts` handles trust checks, preview, transfer, sharing and rotation. `src/lib/files/store.ts` handles server validation, quota, collections, publication and session enforcement.
 - GET /api/files returns both owner public keys. Require contactStatus trusted before reading a shared name or file. Use local keys for own files and pinned email for trusted contacts. Never trust a recipient label from the server.
@@ -65,13 +66,13 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 
 - **Decision: trust relies on the CA.** Comparing fingerprints by hand was removed from the UI, so with the CA on a valid certificate is the only way to accept a contact. Don't add another way.
 - On only if `NEXT_PUBLIC_CA_URL` and `NEXT_PUBLIC_CA_PUBLIC_KEY` are both set. When off, trust works as described above and certificates are ignored.
-- Valid certificate: pin kind "certified", shown as "Verified by CA". Nothing downgrades it.
-- Missing, forged or expired certificate: "uncertified". Nothing is pinned, sharing is refused and their files show "Not certified" and stay closed. Only a valid certificate changes that. A first-use pin made while the CA was off doesn't count.
+- Valid certificate: pin kind "certified", shown as "Verified". Nothing downgrades it.
+- Missing, forged or expired certificate: "uncertified". Nothing is pinned, sharing is refused and their files show "This user is not certified" and stay closed. Only a valid certificate changes that. A first-use pin made while the CA was off doesn't count.
 - A "certified" pin also records that a valid certificate was seen. After that, a missing or forged certificate is "changed". A genuine expired one is only "uncertified", because expiry is normal. Older pins with kind "verified" count as "first-use", or as "certified" if they have `wasCertified`.
 - Signed by the CA but for another email, user or key, even if expired: "changed", and nothing is pinned. A certificate never overrides a pin.
 - The browser calls the CA directly and sends its in-memory keys. Never relay this through the main server, which could swap the keys. The CA signs only what it stored when it sent the code.
 - Never give the main server access to the CA's database, signing key or code secret.
-- Codes: 8 digits, 10 minutes, 5 attempts, single use, stored as an HMAC and compared in constant time. 5 requests per hour per email, 20 per IP.
+- Codes: 8 digits, 10 minutes, 5 attempts, single use, stored as an HMAC and compared in constant time. From the fifth wrong guess on, the CA answers 429 "Too many attempts. Request a new code.", even for the right code. 5 requests per hour per email, 20 per IP.
 - **It is simulated, so its protection is limited.** The same team runs the CA, the main server and the page that contains the CA's public key. That team could issue false certificates or ship a page with another key, so the CA adds no independent trust, and users have no way in the app to check a key themselves. It would protect against someone who controls only the main database or API.
 - A malicious server that swaps a key and withholds the certificate is refused. What remains: it can block sharing by hiding certificates, and on a revoke the owner may then confirm removing people who are fine. Pins are per browser, so a new browser sees "uncertified" instead of "changed".
 - A certificate proves control of a mailbox when the code was entered, not who the person is. There is no revocation and no public log of issued certificates.
@@ -86,7 +87,7 @@ Match the mockups in `design/` (`login.png`, `files.png`). Dark UI with one vivi
 - Status: "Verified" in light purple `#E07BFF` with a check icon, "Blocked" in coral `#F0806A` with a warning icon
 - Typography: heavy, tight grotesque for headings (use Geist from Next.js unless told otherwise), bold labels
 - Login: split screen. Left half is purple with the white "Secure Cloud Storage" wordmark at top and a dark envelope with a purple wax seal and keyhole at the bottom (build it in SVG). Right half is the sign-in form: Email, Password, purple "Sign in" button, outlined "Use my recovery key" button.
-- Files page: table with columns Name, Signed by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Signed by", show "Known contact" (CA off) or "Verified by CA" (CA on) for other people's files. For signers without a valid certificate, Check shows "Not certified: this person hasn't verified their email yet".
+- Files page: table with columns Name, Owned by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Owned by", show "Known contact" (CA off) or "Verified" (CA on) for other people's files. There it means the contact is certified, not that the file's content was checked. For signers without a valid certificate, Check shows "This user is not certified".
 - Recovery key is future work: show the button but disabled, with a "Coming soon" tooltip.
 
 ## Team and ownership

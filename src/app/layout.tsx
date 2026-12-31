@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import SafeModeBanner from "@/components/SafeModeBanner";
 import "./globals.css";
 
 // Geist is loaded as CSS variables (not applied directly) so Tailwind's
@@ -29,7 +30,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-bg text-text">{children}</body>
+      <body className="min-h-full flex flex-col bg-bg text-text">
+        <SafeModeBanner />
+        {children}
+      </body>
     </html>
   );
 }

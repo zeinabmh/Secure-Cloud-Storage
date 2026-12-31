@@ -18,7 +18,7 @@ export default function FileTable({ rows, actions }: {
     <table className="w-full min-w-[750px] text-left text-sm">
       <caption className="sr-only">Encrypted files and verification results</caption>
       <thead className="border-b-2 border-accent text-text-muted">
-        <tr>{["Name","Signed by","Size","Changed","Check","Actions"].map(title =>
+        <tr>{["Name","Owned by","Size","Changed","Check","Actions"].map(title =>
           <th className="py-4 pr-5 font-medium" key={title}>{title}</th>)}</tr>
       </thead>
       <tbody>{rows.map(row => <tr key={row.id} className="border-b border-divider hover:bg-surface">

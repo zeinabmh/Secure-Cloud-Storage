@@ -49,3 +49,17 @@ export const PATCH = route(async(req,user,db)=>{
   if(!result.modifiedCount) return json({error:"Already shared or changed"},409);
   return json({ok:true});
 });
+
+// Deletes a file for everyone. The owner check is part of the delete itself, and
+// an unknown file gets the same answer as someone else's.
+export const DELETE = route(async(req,user,db)=>{
+  const fileId=id((await req.json()).fileId);
+  const deleted=await db.client.withSession(s=>s.withTransaction(async()=>{
+    const {deletedCount}=await db.files.deleteOne({_id:fileId,ownerId:user},{session:s});
+    if(!deletedCount) return false;
+    await db.chunks.deleteMany({fileId},{session:s});
+    await db.pending.deleteMany({ownerId:user,fileId},{session:s});
+    return true;
+  }));
+  return deleted ? json({ok:true}) : json({error:"Access unavailable"},403);
+});

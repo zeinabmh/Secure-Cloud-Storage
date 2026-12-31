@@ -1,3 +1,5 @@
+import { importPublicKeyRaw } from "./asymmetric";
+
 const IV_BYTES = 12; // 96-bit IV, the size AES-GCM is designed for
 
 export interface LockContext {
@@ -16,6 +18,11 @@ export interface Session {
   signPrivateKey: CryptoKey;
   encPublicKey: CryptoKey;
   signPublicKey: CryptoKey;
+  /**
+   * Set if the server's public keys didn't match at login. The public keys here
+   * are then recovered from the private keys, and the session is read-only.
+   */
+  safeMode?: boolean;
 }
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
@@ -87,6 +94,41 @@ export async function unlockPrivateKey(
     locked.ct,
   );
   return crypto.subtle.importKey("pkcs8", pkcs8, algorithm, false, usages);
+}
+
+/**
+ * Computes the public key that belongs to a locked private key, so the user
+ * doesn't have to rely on the one the server sent.
+ *
+ * Web Crypto can only do this through a JWK export: a private key's JWK also
+ * holds its public half, as `x`. That needs an extractable copy of the key,
+ * which stays local to this function. The session's keys are never extractable.
+ */
+export async function recoverPublicKey(
+  locked: LockedKey,
+  kek: CryptoKey,
+  context: LockContext,
+  algorithm: "X25519" | "Ed25519",
+): Promise<CryptoKey> {
+  const pkcs8 = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: locked.iv, additionalData: buildKeystoreAad(context) },
+    kek,
+    locked.ct,
+  );
+  try {
+    const usages: KeyUsage[] = algorithm === "X25519" ? ["deriveBits"] : ["sign"];
+    const key = await crypto.subtle.importKey("pkcs8", pkcs8, algorithm, true, usages);
+    const { x } = await crypto.subtle.exportKey("jwk", key);
+    if (!x) throw new Error("No public key");
+    const base64 = x.replace(/-/g, "+").replace(/_/g, "/");
+    return await importPublicKeyRaw(
+      Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
+      algorithm,
+    );
+  } finally {
+    // Best-effort; JS can't guarantee erasure.
+    new Uint8Array(pkcs8).fill(0);
+  }
 }
 
 /**
@@ -188,9 +230,22 @@ export async function assertKeyPairsMatch(
 // anything persisted to localStorage/sessionStorage/cookies. It disappears
 // on page reload and on clearSession(), by design.
 let currentSession: Session | null = null;
+const listeners = new Set<() => void>();
+
+/** Calls `listener` when a session starts or ends. Returns the unsubscribe function. */
+export function subscribeToSession(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** False without a session. */
+export function isSafeMode(): boolean {
+  return currentSession?.safeMode === true;
+}
 
 export function setSession(session: Session): void {
   currentSession = session;
+  listeners.forEach((listener) => listener());
 }
 
 /** Throws if called before login/registration has set a session. */
@@ -204,4 +259,5 @@ export function getSession(): Session {
 /** Called on logout — drops the in-memory reference to the unlocked keys. */
 export function clearSession(): void {
   currentSession = null;
+  listeners.forEach((listener) => listener());
 }

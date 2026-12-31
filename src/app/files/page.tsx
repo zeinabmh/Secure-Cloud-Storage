@@ -3,16 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { useRequireUnlockedSession } from "@/lib/auth/useRequireUnlockedSession";
+import { useSafeMode } from "@/lib/auth/useSafeMode";
 import { logout } from "@/lib/auth/logout";
 import { getSession } from "@/lib/crypto/keystore";
 import { pinKind, pinnedEmail } from "@/lib/crypto/contacts";
 import { caEnabled } from "@/lib/crypto/certificate";
-import { downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item, type Progress } from "@/lib/files/client";
+import { deleteFile, downloadBlocked, IntegrityError, revokeLabels, errorText, listName, signerStatus, listFiles, openFile, revoke, share, upload, type Item, type Progress } from "@/lib/files/client";
 import ShareDialog from "@/components/ShareDialog";
 import FileTable, { type Row } from "./FileTable";
 import UploadProgress from "./UploadProgress";
 import ManageAccessDialog from "./ManageAccessDialog";
+import ConfirmDeleteDialog from "./ConfirmDeleteDialog";
 
 type Entry=Row & {item:Item;labels?:Map<string,string>};
 const button="cursor-pointer rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-surface disabled:opacity-50 disabled:cursor-wait";
@@ -28,12 +31,14 @@ function save(blob:Blob,name:string) {
 export default function FilesPage() {
   useRequireUnlockedSession();
   const router=useRouter();
+  const safeMode=useSafeMode();
   const input=useRef<HTMLInputElement>(null);
   const epoch=useRef(0);
   const [rows,setRows]=useState<Entry[]>([]);
   const [busy,setBusy]=useState(true);
   const [message,setMessage]=useState("Checking files…");
   const [sharing,setSharing]=useState<Item|null>(null);
+  const [deleting,setDeleting]=useState<{item:Item;name:string|null}|null>(null);
   const [managing,setManaging]=useState<string|null>(null);
   const [progress,setProgress]=useState<Progress|null>(null);
   const cancel=useRef<AbortController|null>(null);
@@ -107,7 +112,7 @@ export default function FilesPage() {
   const managed=rows.find(r=>r.id===managing);
   return <main className="mx-auto min-h-screen max-w-7xl px-5 py-8 sm:px-12">
     <header className="flex flex-wrap items-center justify-between gap-5 border-b border-divider pb-6">
-      <Link href="/files" className="font-bold tracking-tight"><span className="text-verified">◆</span> Secure Cloud Storage</Link>
+      <Link href="/files" className="flex items-center gap-2 font-bold tracking-tight"><Image src="/favicon.ico" unoptimized alt="Secure Cloud Storage" width={28} height={28} className="rounded-md"/>Secure Cloud Storage</Link>
       <nav className="flex items-center gap-5 text-sm">
         {caEnabled() && <Link href="/settings/security">Security</Link>}<Link href="/settings/password">Password</Link>
         <button className={button} onClick={()=>{epoch.current++;setRows([]);void logout(router);}}>Sign out</button>
@@ -123,7 +128,7 @@ export default function FilesPage() {
           if(f) void act("Encrypting and uploading…",()=>uploadFile(f),"Upload complete.");
         }}/>
         <button className="cursor-pointer rounded-lg bg-accent px-5 py-3 font-semibold text-white hover:brightness-110 disabled:opacity-50"
-          disabled={busy} onClick={()=>input.current?.click()}>＋ Upload file</button>
+          disabled={busy || safeMode} onClick={()=>input.current?.click()}>＋ Upload file</button>
       </div>
     </div>
     {progress ? <UploadProgress progress={progress} onCancel={()=>cancel.current?.abort()}/>
@@ -132,16 +137,19 @@ export default function FilesPage() {
       const row=r as Entry;
       const item=row.item;
       const signed=row.status==="Signature valid" || row.status==="Verified";
-      if(!signed && row.status!=="Download to verify") return <span aria-label="Unavailable">—</span>;
+      const canDownload=signed || row.status==="Download to verify";
+      const mine=row.owner==="You";
+      if(!canDownload && !mine) return <span aria-label="Unavailable">—</span>;
       return <div className="flex flex-wrap gap-2 py-3">
-        <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
+        {canDownload && <button className={button} disabled={busy} onClick={()=>void act("Verifying download…",async()=>{
           const {blob,filename}=await openFile(item);
           const labels=item.ownerId===getSession().userId?await revokeLabels(item):undefined;
           save(blob,filename);
           setRows(old=>old.map(r=>r.id===row.id?{...r,labels,name:filename,status:"Verified"}:r));
-        },"Download ready.",row)}>Download</button>
-        {signed && !!item.members.length && <button className={button} disabled={busy} onClick={()=>setSharing(item)}>Share</button>}
-        {signed && row.labels && <button className={button} disabled={busy} onClick={()=>setManaging(row.id)}>Manage access</button>}
+        },"Download ready.",row)}>Download</button>}
+        {signed && !!item.members.length && <button className={button} disabled={busy || safeMode} onClick={()=>setSharing(item)}>Share</button>}
+        {signed && row.labels && <button className={button} disabled={busy || safeMode} onClick={()=>setManaging(row.id)}>Manage access</button>}
+        {mine && <button className={button+" text-blocked"} disabled={busy || safeMode} onClick={()=>setDeleting({item,name:signed?row.name:null})}>Delete</button>}
       </div>;
     }}/>
     {!busy && !rows.length && !message && <div className="py-20 text-center">
@@ -149,6 +157,10 @@ export default function FilesPage() {
     </div>}
     {sharing && <ShareDialog onClose={()=>setSharing(null)} onConfirm={recipient=>{
       setSharing(null);void act("Sharing…",()=>share(sharing,recipient),"Access granted.");
+    }}/>}
+    {deleting && <ConfirmDeleteDialog name={deleting.name} onAnswer={confirmed=>{
+      setDeleting(null);
+      if(confirmed) void act("Deleting…",()=>deleteFile(deleting.item),"File deleted.");
     }}/>}
     {managed && <ManageAccessDialog people={managed.labels??new Map<string,string>()} busy={busy} message={message}
       onClose={()=>setManaging(null)}
