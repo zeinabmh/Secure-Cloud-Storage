@@ -177,6 +177,7 @@ describe("revoking Bob", () => {
 
   it.each([
     ["the owner cancels", () => false],
+    ["the owner cancels in a dialog that answers later", () => Promise.resolve(false)],
     ["nobody was asked", undefined],
   ])("sends nothing if %s", async (_, confirm) => {
     const shared = await sharedFile();

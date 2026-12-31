@@ -1,7 +1,7 @@
 import { decodeB64 as decode, encodeB64 as encode } from "@/lib/auth/browserBinary";
 import { contactStatus, NOT_CERTIFIED, pinnedEmail } from "@/lib/crypto/contacts";
 import type { Certificate } from "@/lib/crypto/certificate";
-import { getSession } from "@/lib/crypto/keystore";
+import { getSession, isSafeMode } from "@/lib/crypto/keystore";
 import { importPublicKeyRaw, exportPublicKeyRaw } from "@/lib/crypto/asymmetric";
 import { unwrapFileKey, wrapFileKey } from "@/lib/crypto/wrap";
 import { rewrapForRecipient, type AccessEntry } from "@/lib/crypto/share";
@@ -63,6 +63,11 @@ function check(ok:unknown):asserts ok {
   if(!ok) throw new IntegrityError();
 }
 
+// Safe mode is read-only. The page disables these actions too, but this is the real check.
+function refuseInSafeMode(message:string) {
+  if(isSafeMode()) throw new ServiceError(message);
+}
+
 // Store a high-water mark and a digest only. Never persist keys or filenames.
 export function remember(storage:Storage, user:string, fileId:string, version:number, signer:string) {
   const slot="verified-v1:"+user+":"+fileId;
@@ -76,6 +81,8 @@ export function remember(storage:Storage, user:string, fileId:string, version:nu
 
 export async function signerStatus(item:Item) {
   if(item.ownerId===getSession().userId) return "trusted";
+  // Before contactStatus, which could pin a key from a server we no longer trust.
+  refuseInSafeMode("Files from other people can't be opened in safe mode.");
   return contactStatus({userId:item.ownerId,encPublicKey:decode(item.encPublicKey),
     signPublicKey:decode(item.signPublicKey),email:item.ownerEmail,
     certificate:item.ownerCertificate});
@@ -158,6 +165,7 @@ type OnProgress=(progress:Progress)=>void;
 
 export async function prepareVersion(blob:Blob, filename:string, fileId:string, version:number, recipients:Recipient[],
   onProgress?:OnProgress, signal?:AbortSignal) {
+  refuseInSafeMode("Uploading is disabled in safe mode.");
   const me=getSession();
   const key=await generateFileKey();
   const chunks=await encryptFile(key,blob,fileId,version);
@@ -244,12 +252,13 @@ async function untrustedMembers(item:Item,removed:string) {
  * anything is sent. Without it, the revoke stops if there are any.
  * Returns the IDs of everyone who lost access.
  */
-export async function revoke(item:Item,removed:string,confirm=(alsoRemoved:string[])=>!alsoRemoved.length) {
+export async function revoke(item:Item,removed:string,confirm:(alsoRemoved:string[])=>boolean|Promise<boolean>=alsoRemoved=>!alsoRemoved.length) {
+  refuseInSafeMode("Removing access is disabled in safe mode.");
   const labels=await revokeLabels(item);
   const me=getSession();
   check(me.userId===item.ownerId && removed!==me.userId && item.members.some(m=>m.userId===removed));
   const untrusted=await untrustedMembers(item,removed);
-  if(!confirm(untrusted.map(userId=>labels.get(userId) ?? userId)))
+  if(!await confirm(untrusted.map(userId=>labels.get(userId) ?? userId)))
     throw new ServiceError("Nothing was changed and no access was removed.");
   const gone=[removed,...untrusted];
   const {blob,filename}=await openFile(item);
@@ -270,8 +279,15 @@ export async function revoke(item:Item,removed:string,confirm=(alsoRemoved:strin
 }
 
 export async function share(item:Item,recipient:ShareRecipient) {
+  refuseInSafeMode("Sharing is disabled in safe mode.");
   const {fileId,version}=item;
   const entry=await rewrapForRecipient(wrapped(item),getSession(),recipient.encPublicKey,
     {fileId,version,recipientUserId:recipient.userId});
   await request("files",{fileId,version,entry:await encodeGrant(entry,recipient.encPublicKey,fileId,version)},"PATCH");
+}
+
+// Needs no signature check, so the owner can also remove a Blocked file.
+export async function deleteFile(item:Item) {
+  refuseInSafeMode("Deleting is disabled in safe mode.");
+  await request("files",{fileId:item.fileId},"DELETE");
 }

@@ -728,3 +728,98 @@ browser yet.
 **What to verify:**
 - Share a file with three people, two without a certificate, and revoke the third. The
   confirmation lists the two. Cancel: nothing changes. Confirm: all three are gone.
+
+### UI polish: revoke dialog, logo, labels
+
+**What AI helped with:** Claude replaced the browser's revoke confirmation with an
+in-app dialog, put the logo in the `/files` header, renamed "Signed by" to "Owned by"
+and removed the expiry date from the certificate message. It was checked in Chrome on
+a temporary page with in-memory keys and a fake API, not with real accounts.
+
+**New file:** `src/app/files/ConfirmRevokeDialog.tsx`
+
+**Changed files:** `src/app/files/ManageAccessDialog.tsx`,
+`src/components/MyCertificate.tsx`, `tests/crypto/certified-files.test.ts`, `CLAUDE.md`
+
+**Changed in the Partner's files:**
+- `src/app/files/page.tsx`: the logo in the header (the favicon file, so both match)
+- `src/app/files/FileTable.tsx`: the column title
+- `src/lib/files/client.ts`: `revoke` now awaits `confirm`, and its type allows a Promise
+
+**To be able to explain:**
+- **Why `client.ts` had to change.** `window.confirm` answers at once, but a dialog
+  answers later with a Promise. Without `await`, the Promise itself counts as "yes" and
+  the revoke would run before the user answers. The checks and their order are the same.
+- **Certificates still expire.** Only the date is no longer shown.
+
+**What to verify:**
+- With real accounts, revoke someone: Cancel and Escape change nothing, Revoke removes them.
+
+### Safe mode when the account's keys don't match
+
+**What AI helped with:** login used to fail with "Invalid email or password" if the
+public keys from the server didn't match the private keys. Zee decided that it should
+open a read-only safe mode instead. Claude wrote the code and tests. It has not been
+tried in a browser yet.
+
+**New files:** `src/lib/auth/openSession.ts` (the login's key handling, moved out of the
+page so it can be tested), `src/lib/auth/useSafeMode.ts`,
+`src/components/SafeModeBanner.tsx`, `tests/attacks/safe-mode.test.ts`
+
+**Changed files:** `src/lib/crypto/keystore.ts` (`recoverPublicKey`, `safeMode`),
+`src/app/(auth)/login/page.tsx`, `src/lib/auth/certify.ts`, `src/app/layout.tsx`, `CLAUDE.md`
+
+**Changed in the Partner's files:**
+- `src/lib/files/client.ts`: refuses upload, share, revoke and other people's files
+- `src/app/files/page.tsx`: disables Upload, Share and Manage access
+
+**To be able to explain:**
+- **Why own files are still safe to open.** The private keys are protected by AES-GCM
+  under the password, so the server can't swap them. A public key can be computed from
+  its private key, so the server's copy isn't needed.
+- **How it is computed.** Web Crypto only gives it through a JWK export, which needs an
+  extractable copy of the private key for a moment. That copy never leaves the function
+  and is only made when the check fails. The session's keys stay non-extractable.
+- **Why other people's files are closed.** Their keys come from the same server. Merely
+  listing such a file could pin a fake key, so safe mode stops before that.
+- **The buttons aren't the protection.** `client.ts` refuses by itself.
+- **It only detects a swap of the user's own keys at login.** A server that swaps them
+  only when others look them up isn't noticed here. Pins and the CA cover that.
+
+**What to verify:**
+- In a test database, replace a user's `signPublicKey` with another user's and sign in.
+  The banner shows on every page, own files download, the other buttons are disabled.
+- Restore the key and sign in again: the banner is gone.
+
+### Deleting files
+
+**What AI helped with:** Claude wrote the Delete button, its confirmation, the server
+route and the tests. The tests use a fake database. It has not been tried in a browser
+or with the real MongoDB yet.
+
+**New files:** `src/app/files/ConfirmDeleteDialog.tsx`, `src/app/files/ConfirmDialog.tsx`
+(the shell of the revoke dialog, now shared by both), `tests/files/delete-route.test.ts`
+
+**Changed files:** `src/app/files/ConfirmRevokeDialog.tsx` (uses the shared shell, looks
+the same), `CLAUDE.md`
+
+**Changed in the Partner's files:**
+- `src/app/api/files/route.ts`: the new `DELETE` handler. The others are the same.
+- `src/lib/files/client.ts`: the new `deleteFile`
+- `src/app/files/page.tsx`: the Delete button and its dialog. Own files that can't be
+  downloaded now show Delete instead of a dash.
+
+**To be able to explain:**
+- **The server decides who may delete.** The owner check is part of the delete query, so
+  nothing can change between checking and deleting. The button is only a convenience.
+- **One transaction:** either the file and all its chunks go, or nothing does.
+- **403 for a file that doesn't exist too,** so the answer doesn't reveal which IDs exist.
+- **Blocked files can be deleted** because deleting reads nothing from the file.
+- **`uploadLocks` isn't touched.** It has one counter per account, not per file. Removing
+  it could make an upload in another tab fail.
+- **Deleting can't be proven.** Copies people downloaded stay readable, and a dishonest
+  server could keep the ciphertext. Encryption still protects that copy from the server.
+
+**What to verify:**
+- Share a file, delete it as the owner, and refresh as the recipient: it's gone.
+- Cancel and Escape delete nothing. A Blocked file says "this file" in the question.

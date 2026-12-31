@@ -1,4 +1,9 @@
-import { caEnabled, certificateStatus, isSignedByCa, type Certificate } from "./certificate";
+import {
+  caEnabled,
+  certificateStatus,
+  isSignedByCa,
+  type Certificate,
+} from "./certificate";
 import { fingerprint } from "./fingerprint";
 import { getSession } from "./keystore";
 
@@ -34,7 +39,7 @@ export interface ContactKeys {
 }
 
 /** Shown wherever a contact is refused for having no valid certificate. */
-export const NOT_CERTIFIED = "Not certified: this person hasn't verified their email yet";
+export const NOT_CERTIFIED = "This user is not certified";
 
 interface Pin {
   email: string | null;
@@ -81,7 +86,11 @@ function writePin(key: string, pin: Pin): void {
 }
 
 /** Whether this user already pinned `email` for a contact other than `ownKey`. */
-function isEmailPinnedElsewhere(prefix: string, ownKey: string, email: string): boolean {
+function isEmailPinnedElsewhere(
+  prefix: string,
+  ownKey: string,
+  email: string,
+): boolean {
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
     if (!key?.startsWith(prefix) || key === ownKey) continue;
@@ -133,7 +142,8 @@ export async function contactStatus({
   const prefix = slotPrefix();
   const key = prefix + userId;
   const current = await fingerprint(encPublicKey, signPublicKey);
-  const signed = certificate && (await isSignedByCa(certificate)) ? certificate : null;
+  const signed =
+    certificate && (await isSignedByCa(certificate)) ? certificate : null;
 
   // No awaits from here on, so parallel calls can't both see "no pin".
   const pin = readPin(key);
@@ -141,7 +151,8 @@ export async function contactStatus({
   if (pin && pin.fingerprint !== current) return "changed";
 
   const newEmail = email && !pin?.email ? normalizeEmail(email) : null;
-  if (newEmail && isEmailPinnedElsewhere(prefix, key, newEmail)) return "changed";
+  if (newEmail && isEmailPinnedElsewhere(prefix, key, newEmail))
+    return "changed";
 
   // The pinned email wins over the server's. Without either, the other fields
   // are still compared, but nobody is certified under an email we didn't expect.
@@ -150,7 +161,12 @@ export async function contactStatus({
     signed &&
     certificateStatus(
       signed,
-      { userId, encPublicKey, signPublicKey, email: knownEmail ?? signed.email },
+      {
+        userId,
+        encPublicKey,
+        signPublicKey,
+        email: knownEmail ?? signed.email,
+      },
       Date.now(),
     );
   if (certified === "mismatch") return "changed";
@@ -189,7 +205,7 @@ export function pinKind(userId: string): PinKind | null {
 
 /** The label shown next to a contact. */
 export function contactLabel(kind: PinKind): string {
-  return kind === "certified" ? "Verified by CA" : "Known contact";
+  return kind === "certified" ? "Verified" : "Known contact";
 }
 
 /**

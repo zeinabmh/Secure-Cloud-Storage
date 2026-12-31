@@ -30,7 +30,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
   - `aad.ts`: one helper that builds AAD bytes, used by both encrypt and decrypt
 - `src/lib/crypto/certificate.ts`: checks certificates from the simulated CA (signature, then email, user ID, keys and expiry)
 - `ca/` is the simulated CA: a separate Next.js app and Vercel project with its own database and Ed25519 key. It emails a code (Amazon SES), then signs ["cert-v1", email, userId, base64(encPublicKey), base64(signPublicKey), issuedAt, expiresAt] as UTF-8 JSON. Certificates last 1 year. See "Simulated CA" below.
-- `src/app/api/` holds server routes: auth, users, files, chunks and revoke. Sharing uses `PATCH /api/files`. The server never decrypts files.
+- `src/app/api/` holds server routes: auth, users, files, chunks and revoke. Sharing uses `PATCH /api/files`. `DELETE /api/files` lets only the owner delete a file, with all its chunks and pending chunks in one transaction (403 for anyone else, and for unknown files). It never touches `uploadLocks`, which belong to the whole account. The server never decrypts files.
 - Server checks login by comparing SHA-256(authKey) with the stored hash.
 
 ## Data model (MongoDB)
@@ -50,6 +50,7 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 - AAD for chunks = { fileId, version, index, isLast }. AAD for private keys = { userId, type }. AAD for filenames = { fileId, version, field: "name" }.
 - Sign SHA-256 of all ciphertext chunk hashes + fileId + version + ownerId + encName, in a fixed canonical order.
 - Verify the signature and version before decrypting on download. Reject on any failure.
+- Login checks that the server's public keys match the user's private keys (`src/lib/auth/openSession.ts`). If not, the session is in safe mode: read-only, using public keys computed from the private keys, never the server's. Only the user's own files open. Upload, share, revoke, delete, certificate requests and other people's files are refused in the code (not only disabled in the UI), and no contact is pinned. A warning banner stays on every page. There is no way to dismiss it or leave safe mode except signing in with matching keys.
 - KEK and imported private keys are non-extractable `CryptoKey` objects, kept in memory only, cleared on logout.
 - `src/lib/files/client.ts` handles trust checks, preview, transfer, sharing and rotation. `src/lib/files/store.ts` handles server validation, quota, collections, publication and session enforcement.
 - GET /api/files returns both owner public keys. Require contactStatus trusted before reading a shared name or file. Use local keys for own files and pinned email for trusted contacts. Never trust a recipient label from the server.
@@ -86,7 +87,7 @@ Match the mockups in `design/` (`login.png`, `files.png`). Dark UI with one vivi
 - Status: "Verified" in light purple `#E07BFF` with a check icon, "Blocked" in coral `#F0806A` with a warning icon
 - Typography: heavy, tight grotesque for headings (use Geist from Next.js unless told otherwise), bold labels
 - Login: split screen. Left half is purple with the white "Secure Cloud Storage" wordmark at top and a dark envelope with a purple wax seal and keyhole at the bottom (build it in SVG). Right half is the sign-in form: Email, Password, purple "Sign in" button, outlined "Use my recovery key" button.
-- Files page: table with columns Name, Signed by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Signed by", show "Known contact" (CA off) or "Verified by CA" (CA on) for other people's files. For signers without a valid certificate, Check shows "Not certified: this person hasn't verified their email yet".
+- Files page: table with columns Name, Owned by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Owned by", show "Known contact" (CA off) or "Verified by CA" (CA on) for other people's files. For signers without a valid certificate, Check shows "Not certified: this person hasn't verified their email yet".
 - Recovery key is future work: show the button but disabled, with a "Coming soon" tooltip.
 
 ## Team and ownership

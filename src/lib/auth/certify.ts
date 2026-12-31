@@ -6,7 +6,7 @@ import {
   type Certificate,
 } from "@/lib/crypto/certificate";
 import { normalizeEmail } from "@/lib/crypto/contacts";
-import { getSession } from "@/lib/crypto/keystore";
+import { getSession, isSafeMode } from "@/lib/crypto/keystore";
 import { encodeB64 } from "./browserBinary";
 
 /** An error whose message can be shown to the user. */
@@ -68,6 +68,7 @@ export async function loadMyCertificate(): Promise<MyCertificateStatus> {
  * passed the request on, it could swap the keys and get its own certified.
  */
 export async function requestCode(email: string): Promise<string> {
+  if (isSafeMode()) throw new CertifyError("You can't get a certificate in safe mode.");
   const { userId, encPublicKey, signPublicKey } = await myKeys();
   const data = await post(`${caUrl()}/api/request`, {
     email: normalizeEmail(email),
