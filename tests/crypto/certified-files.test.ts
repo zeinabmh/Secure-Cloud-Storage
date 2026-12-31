@@ -104,7 +104,7 @@ it("keeps an uncertified signer's file closed until they have a certificate", as
   expect(await signerStatus(file)).toBe("uncertified");
   await expect(listName(file)).rejects.toThrow();
   const error = await openFile(file).catch((e) => e);
-  expect(errorText(error)).toBe("Not certified: this person hasn't verified their email yet.");
+  expect(errorText(error)).toBe("This user is not certified.");
   expect(fetcher).not.toHaveBeenCalled();
   // A missing certificate isn't tampering, so the file isn't remembered as Blocked.
   expect(downloadBlocked("bob", file)).toBe(false);

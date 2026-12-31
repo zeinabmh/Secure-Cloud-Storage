@@ -66,13 +66,13 @@ wrapped keys and signatures, and must never see plaintext, passwords or usable k
 
 - **Decision: trust relies on the CA.** Comparing fingerprints by hand was removed from the UI, so with the CA on a valid certificate is the only way to accept a contact. Don't add another way.
 - On only if `NEXT_PUBLIC_CA_URL` and `NEXT_PUBLIC_CA_PUBLIC_KEY` are both set. When off, trust works as described above and certificates are ignored.
-- Valid certificate: pin kind "certified", shown as "Verified by CA". Nothing downgrades it.
-- Missing, forged or expired certificate: "uncertified". Nothing is pinned, sharing is refused and their files show "Not certified" and stay closed. Only a valid certificate changes that. A first-use pin made while the CA was off doesn't count.
+- Valid certificate: pin kind "certified", shown as "Verified". Nothing downgrades it.
+- Missing, forged or expired certificate: "uncertified". Nothing is pinned, sharing is refused and their files show "This user is not certified" and stay closed. Only a valid certificate changes that. A first-use pin made while the CA was off doesn't count.
 - A "certified" pin also records that a valid certificate was seen. After that, a missing or forged certificate is "changed". A genuine expired one is only "uncertified", because expiry is normal. Older pins with kind "verified" count as "first-use", or as "certified" if they have `wasCertified`.
 - Signed by the CA but for another email, user or key, even if expired: "changed", and nothing is pinned. A certificate never overrides a pin.
 - The browser calls the CA directly and sends its in-memory keys. Never relay this through the main server, which could swap the keys. The CA signs only what it stored when it sent the code.
 - Never give the main server access to the CA's database, signing key or code secret.
-- Codes: 8 digits, 10 minutes, 5 attempts, single use, stored as an HMAC and compared in constant time. 5 requests per hour per email, 20 per IP.
+- Codes: 8 digits, 10 minutes, 5 attempts, single use, stored as an HMAC and compared in constant time. From the fifth wrong guess on, the CA answers 429 "Too many attempts. Request a new code.", even for the right code. 5 requests per hour per email, 20 per IP.
 - **It is simulated, so its protection is limited.** The same team runs the CA, the main server and the page that contains the CA's public key. That team could issue false certificates or ship a page with another key, so the CA adds no independent trust, and users have no way in the app to check a key themselves. It would protect against someone who controls only the main database or API.
 - A malicious server that swaps a key and withholds the certificate is refused. What remains: it can block sharing by hiding certificates, and on a revoke the owner may then confirm removing people who are fine. Pins are per browser, so a new browser sees "uncertified" instead of "changed".
 - A certificate proves control of a mailbox when the code was entered, not who the person is. There is no revocation and no public log of issued certificates.
@@ -87,7 +87,7 @@ Match the mockups in `design/` (`login.png`, `files.png`). Dark UI with one vivi
 - Status: "Verified" in light purple `#E07BFF` with a check icon, "Blocked" in coral `#F0806A` with a warning icon
 - Typography: heavy, tight grotesque for headings (use Geist from Next.js unless told otherwise), bold labels
 - Login: split screen. Left half is purple with the white "Secure Cloud Storage" wordmark at top and a dark envelope with a purple wax seal and keyhole at the bottom (build it in SVG). Right half is the sign-in form: Email, Password, purple "Sign in" button, outlined "Use my recovery key" button.
-- Files page: table with columns Name, Owned by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Owned by", show "Known contact" (CA off) or "Verified by CA" (CA on) for other people's files. For signers without a valid certificate, Check shows "Not certified: this person hasn't verified their email yet".
+- Files page: table with columns Name, Owned by, Size, Changed, Check. "Signature valid" means the signed metadata and version checks passed. Show "Verified" only after checking downloaded content. Remember failed download integrity checks as "Blocked" per user, file and version across refreshes. Under "Owned by", show "Known contact" (CA off) or "Verified" (CA on) for other people's files. There it means the contact is certified, not that the file's content was checked. For signers without a valid certificate, Check shows "This user is not certified".
 - Recovery key is future work: show the button but disabled, with a "Coming soon" tooltip.
 
 ## Team and ownership

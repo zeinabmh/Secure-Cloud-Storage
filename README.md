@@ -73,7 +73,7 @@ When it is on:
 
 - New accounts must confirm their email to finish registering. Existing accounts
   are asked after login and can't share until they do.
-- Contacts without a valid certificate show "Not certified". You can't share with
+- Contacts without a valid certificate show "This user is not certified". You can't share with
   them or open their files until they verify their email. There is no other way
   to accept them.
 - When you revoke someone, people without a valid certificate lose access too. The

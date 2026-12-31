@@ -120,7 +120,7 @@ describe("first contact", () => {
   it("certifies a contact with a valid certificate", async () => {
     expect(await contactStatus({ ...alice, certificate: issue() })).toBe("trusted");
     expect(pinKind("alice")).toBe("certified");
-    expect(contactLabel("certified")).toBe("Verified by CA");
+    expect(contactLabel("certified")).toBe("Verified");
   });
 
   it("normalizes the email before comparing it", async () => {

@@ -39,6 +39,15 @@ vi.mock("../src/lib/db", () => ({
         doc.attempts++;
         return { ...doc };
       },
+      findOne: async (filter: {
+        _id: string;
+        attempts: { $gte: number };
+        expiresAt: { $gt: Date };
+      }) => {
+        const doc = fake.pending.get(filter._id) as Doc | undefined;
+        if (!doc || doc.attempts < filter.attempts.$gte || doc.expiresAt <= filter.expiresAt.$gt) return null;
+        return { ...doc };
+      },
       deleteOne: async ({ _id }: Doc) => ({ deletedCount: fake.pending.delete(_id) ? 1 : 0 }),
     },
     rateLimits: {
@@ -167,10 +176,42 @@ describe("confirming a code", () => {
     expect((await confirm(requestId, code)).status).toBe(200);
   });
 
-  it("refuses even the right code after five wrong guesses", async () => {
+  const tooMany = { error: "Too many attempts. Request a new code." };
+  const rejected = { error: "Wrong or expired code." };
+
+  it("says there were too many attempts from the fifth wrong guess on", async () => {
+    const { requestId, code } = await askForCode();
+    for (let i = 0; i < 4; i++) {
+      const response = await confirm(requestId, wrong(code));
+      expect([response.status, await response.json()]).toEqual([400, rejected]);
+    }
+    // The right code gets the same answer as a wrong one, so it isn't revealed.
+    for (const guess of [wrong(code), wrong(code), code]) {
+      const response = await confirm(requestId, guess);
+      expect([response.status, await response.json()]).toEqual([429, tooMany]);
+    }
+  });
+
+  it("refuses even the right code after five parallel wrong guesses", async () => {
     const { requestId, code } = await askForCode();
     await Promise.all(Array.from({ length: 5 }, () => confirm(requestId, wrong(code))));
-    expect((await confirm(requestId, code)).status).toBe(400);
+    expect((await confirm(requestId, code)).status).toBe(429);
+  });
+
+  it("accepts a new code after too many attempts", async () => {
+    const first = await askForCode();
+    for (let i = 0; i < 5; i++) await confirm(first.requestId, wrong(first.code));
+    const second = await askForCode();
+    expect((await confirm(second.requestId, second.code)).status).toBe(200);
+  });
+
+  it("gives the generic answer once a used-up code has expired", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { requestId, code } = await askForCode();
+    for (let i = 0; i < 5; i++) await confirm(requestId, wrong(code));
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    const response = await confirm(requestId, code);
+    expect([response.status, await response.json()]).toEqual([400, rejected]);
   });
 
   it("refuses a code after 10 minutes", async () => {

@@ -664,8 +664,7 @@ the Partner's lines listed above
 **What to verify (CA on, test database):**
 - Register: there is no way to skip the code. Close the page and sign in: you are
   asked again, and Share stays closed until you enter a code.
-- Look up someone without a certificate: "Not certified: this person hasn't verified
-  their email yet", and Share stays disabled. Their files show the same message.
+- Look up someone without a certificate: "This user is not certified", and Share stays disabled. Their files show the same message.
 - Look up a certified contact, remove their certificate in the database, and look
   them up again: refused.
 
@@ -823,3 +822,24 @@ the same), `CLAUDE.md`
 **What to verify:**
 - Share a file, delete it as the owner, and refresh as the recipient: it's gone.
 - Cancel and Escape delete nothing. A Blocked file says "this file" in the question.
+
+### Contact labels and the code-attempt message
+
+**What AI helped with:** Claude made the tests and documentation match the labels in
+`contacts.ts` ("Verified" and "This user is not certified"), and added the CA's "Too many
+attempts. Request a new code." message with tests. It has not been tried in a browser.
+
+**Files:** `ca/src/app/api/verify/route.ts`, `ca/tests/routes.test.ts`,
+`tests/crypto/certificate.test.ts`, `tests/crypto/certified-files.test.ts`, `CLAUDE.md`,
+`README.md`
+
+**To be able to explain:**
+- **The limit of 5 attempts already existed.** Only the message is new. Before, a used-up
+  code looked like a wrong one, so people could keep trying a code that couldn't work.
+- **The message doesn't help guessing.** After five wrong guesses the right code gets the
+  same answer. Unknown and expired requests still get the generic one.
+- **"Verified" has two meanings on the files page.** Under "Owned by" the contact has a
+  valid certificate. Under "Check" the downloaded content was checked.
+
+**What to verify:**
+- Enter a wrong code five times: the message appears. "Send a new code" then works.
